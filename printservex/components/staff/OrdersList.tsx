@@ -11,7 +11,8 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Tabs } from "@/components/ui/Tabs";
 import { formatDateTime, formatPeso, toDayKey } from "@/lib/format";
 import { normalizePhone } from "@/lib/order-details";
-import { amountDue } from "@/lib/orders";
+import { amountDue, paymentStatusOf } from "@/lib/orders";
+import type { PaymentStatus } from "@/lib/payments";
 import { ORDER_STATUSES, STATUS_LABELS, type OrderStatus } from "@/lib/status";
 import { PageTitle, tableHead } from "./parts";
 import { useStaff } from "./StaffStore";
@@ -19,11 +20,21 @@ import { useStaff } from "./StaffStore";
 const PAGE_SIZE = 10;
 type TabValue = OrderStatus | "all";
 
+// Short names for the payment filter and column (the order page shows the full ones)
+const PAYMENT_FILTERS: Record<PaymentStatus, string> = {
+  unpaid: "Unpaid",
+  partial: "Partially paid",
+  paid: "Fully paid",
+  pending_verification: "To verify",
+  rejected: "Payment rejected",
+};
+
 const inputClass =
   "h-9 rounded-lg border border-border bg-surface px-3 text-sm focus:border-blue focus:outline-none focus:ring-[3px] focus:ring-blue/20";
 
 /**
  * S3. All filters live in the URL (?status=pending&q=juan&from=2026-09-30&page=2),
+ * Service (?service=Tarpaulin Printing) and payment (?pay=partial) filters work the same way,
  * so the top-bar search, the dashboard "View all" link and the browser Back button all work.
  */
 export function OrdersList() {
@@ -36,6 +47,8 @@ export function OrdersList() {
   const q = params.get("q") ?? "";
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
+  const service = params.get("service") ?? "";
+  const pay = params.get("pay") ?? "";
   const page = Math.max(1, Number(params.get("page") ?? 1));
 
   // The filter box keeps its own text while typing; if the URL's search changes
@@ -59,6 +72,8 @@ export function OrdersList() {
   };
 
   // Search matches the reference number, name, or contact number (with or without spaces)
+  // Service categories that appear in the orders (names come from the services catalog)
+  const categories = [...new Set(orders.flatMap((o) => o.items.map((i) => i.categoryName).filter(Boolean)))].sort();
   const needle = q.trim().toLowerCase();
   const phoneNeedle = normalizePhone(q);
   const matching = orders
@@ -66,6 +81,8 @@ export function OrdersList() {
       const day = toDayKey(o.createdAt);
       if (from && day < from) return false;
       if (to && day > to) return false;
+      if (service && !o.items.some((i) => i.categoryName === service)) return false;
+      if (pay && paymentStatusOf(o) !== pay) return false;
       if (!needle) return true;
       return (
         o.ref.toLowerCase().includes(needle) ||
@@ -126,8 +143,30 @@ export function OrdersList() {
             To
             <input type="date" value={to} min={from || undefined} onChange={(e) => setParams({ to: e.target.value })} className={inputClass} />
           </label>
-          {(q || from || to) && (
-            <button type="button" onClick={() => setParams({ q: "", from: "", to: "" })} className="h-9 rounded-lg px-2 text-sm font-semibold text-blue hover:underline">
+          <label className="flex items-center gap-2 text-sm text-slate">
+            Service
+            <select value={service} onChange={(e) => setParams({ service: e.target.value })} className={inputClass}>
+              <option value="">All services</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm text-slate">
+            Payment
+            <select value={pay} onChange={(e) => setParams({ pay: e.target.value })} className={inputClass}>
+              <option value="">All</option>
+              {(Object.keys(PAYMENT_FILTERS) as PaymentStatus[]).map((p) => (
+                <option key={p} value={p}>
+                  {PAYMENT_FILTERS[p]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(q || from || to || service || pay) && (
+            <button type="button" onClick={() => setParams({ q: "", from: "", to: "", service: "", pay: "" })} className="h-9 rounded-lg px-2 text-sm font-semibold text-blue hover:underline">
               Clear filters
             </button>
           )}
@@ -137,7 +176,7 @@ export function OrdersList() {
           <EmptyState
             icon={ClipboardList}
             title={status === "all" ? "No orders match" : `No ${STATUS_LABELS[status as OrderStatus].toLowerCase()} orders`}
-            text={q || from || to ? "Try another search or change the dates." : "New orders will show up here."}
+            text={q || from || to || service || pay ? "Try another search or change the filters." : "New orders will show up here."}
           />
         ) : (
           <table className="w-full border-collapse text-sm">
@@ -148,6 +187,7 @@ export function OrdersList() {
                 <th scope="col" className="px-4 py-2.5">Customer</th>
                 <th scope="col" className="w-[70px] px-4 py-2.5">Items</th>
                 <th scope="col" className="w-[110px] px-4 py-2.5 text-right">Total</th>
+                <th scope="col" className="w-[130px] px-4 py-2.5">Payment</th>
                 <th scope="col" className="w-[180px] px-4 py-2.5">Status</th>
                 <th scope="col" className="w-[150px] px-4 py-2.5">Date</th>
                 <th scope="col" className="w-10"><span className="sr-only">Open</span></th>
@@ -169,6 +209,7 @@ export function OrdersList() {
                   <td className="px-4 py-3">{o.customer.name}</td>
                   <td className="px-4 py-3">{o.items.length}</td>
                   <td className="tabular px-4 py-3 text-right">{formatPeso(amountDue(o))}</td>
+                  <td className="px-4 py-3 text-slate">{o.status === "cancelled" ? "—" : PAYMENT_FILTERS[paymentStatusOf(o)]}</td>
                   <td className="px-4 py-3">
                     <StatusBadge status={o.status} size="sm" />
                   </td>
@@ -197,11 +238,12 @@ export function OrdersSkeleton() {
       <div className="h-[58px] border-b border-border" />
       <div className="h-9 bg-row-hover" />
       {widths.map((w, i) => (
-        <div key={i} className="grid animate-pulse grid-cols-[200px_minmax(0,1fr)_70px_110px_180px_150px] items-center gap-4 border-t border-border px-4 py-3.5">
+        <div key={i} className="grid animate-pulse grid-cols-[200px_minmax(0,1fr)_70px_110px_130px_180px_150px] items-center gap-4 border-t border-border px-4 py-3.5">
           <span className="h-3 w-36 rounded bg-[#e8edf4]" />
           <span className={`h-3 ${w} rounded bg-[#e8edf4]`} />
           <span className="h-3 w-5 rounded bg-[#e8edf4]" />
           <span className="h-3 w-16 justify-self-end rounded bg-[#e8edf4]" />
+          <span className="h-3 w-20 rounded bg-[#e8edf4]" />
           <span className="h-5 w-28 rounded-full bg-[#e8edf4]" />
           <span className="h-3 w-24 rounded bg-[#e8edf4]" />
         </div>

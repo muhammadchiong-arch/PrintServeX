@@ -125,7 +125,7 @@ function parseDetails(d: unknown): LineDetails | null {
     out.mode = d.mode;
   }
   if (d.unit !== undefined) {
-    if (!oneOf(d.unit, ["cm", "ft"] as const)) return null;
+    if (!oneOf(d.unit, ["ft", "in", "cm"] as const)) return null;
     out.unit = d.unit;
   }
   for (const k of ["width", "height"] as const) {
@@ -146,6 +146,15 @@ function parseDetails(d: unknown): LineDetails | null {
   if (d.photoSize !== undefined) {
     if (!str(d.photoSize, 20) || !/^[a-z0-9-]+$/.test(d.photoSize)) return null;
     out.photoSize = d.photoSize;
+  }
+  // ID photo name tag and crop (checked by checkLineDetails)
+  if (d.nameTag !== undefined) {
+    if (!str(d.nameTag, LIMITS.nameTag + 20)) return null;
+    out.nameTag = d.nameTag.trim().replace(/\s+/g, " ");
+  }
+  if (d.crop !== undefined) {
+    if (!isObj(d.crop) || !num(d.crop.zoom, 1, 3) || !num(d.crop.x, 0, 100) || !num(d.crop.y, 0, 100)) return null;
+    out.crop = { zoom: d.crop.zoom, x: d.crop.x, y: d.crop.y };
   }
   if (d.notes !== undefined) {
     if (!str(d.notes, LIMITS.notes)) return null;
