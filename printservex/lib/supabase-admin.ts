@@ -17,5 +17,5 @@ export const supabaseAdmin = createClient(url, serviceKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-// The private bucket that holds the customers' files (created in supabase/003_orders.sql)
-export const ORDER_FILES_BUCKET = "order-files";
+// The private bucket that holds the customers' files (lib/files.ts)
+export { ORDER_FILES_BUCKET } from "@/lib/files";

@@ -13,9 +13,9 @@ import { cn } from "@/lib/cn";
 import { extensionOf, isImage } from "@/lib/files";
 import { formatDate, formatDateTime, formatPeso, formatPhone, formatTime } from "@/lib/format";
 import { materialNeeds, type MaterialNeed } from "@/lib/inventory-needs";
-import { amountDue, balanceDue, paymentStatusOf, DESIGN_LABELS, paidSoFar, canCancel, estimatedTotal, isQuote, itemAddOns, itemPrinting, itemTotal, laminationLabel, laminationLine, NEXT_STATUS, PAYMENT_LABELS, quoteCount, type Order, type OrderItem } from "@/lib/orders";
+import { amountDue, balanceDue, downpaymentMissing, requiredDownpaymentOf, paymentStatusOf, DESIGN_LABELS, paidSoFar, canCancel, estimatedTotal, isQuote, itemAddOns, itemPrinting, itemTotal, laminationLabel, laminationLine, NEXT_STATUS, PAYMENT_LABELS, quoteCount, type Order, type OrderItem } from "@/lib/orders";
 import { areaSqFt, BACKGROUND_LABELS, sizeText } from "@/lib/services";
-import { METHOD_LABELS, PAYMENT_STATUS_LABELS } from "@/lib/payments";
+import { downpaymentText, METHOD_LABELS, PAYMENT_STATUS_LABELS } from "@/lib/payments";
 import { getFileLink, getReceiptLink } from "@/lib/staff-actions";
 import { STATUS_LABELS, type OrderStatus } from "@/lib/status";
 import { BackLink, CardLabel } from "../parts";
@@ -68,6 +68,9 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
   const paidBefore = order.payments ? paidSoFar(order) : (paidOnline ?? 0);
   // Business rule: printing can't start until the customer's large-format / design file is approved
   const designBlocked = next === "processing" && order.design !== undefined && order.design.status !== "approved";
+  // Business rule (016): an online order starts printing only after the required downpayment is confirmed
+  const downpaymentBlocked =
+    next === "processing" && order.downpayment !== undefined && (requiredDownpaymentOf(order) === null || downpaymentMissing(order) > 0);
 
   const advance = async () => {
     if (next === "completed") return setPayOpen(true);
@@ -104,7 +107,7 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
             </Button>
           )}
           {next && next !== "cancelled" && (
-            <Button size="md" disabled={busy || blocked || paymentPending || designBlocked} onClick={advance}>
+            <Button size="md" disabled={busy || blocked || paymentPending || designBlocked || downpaymentBlocked} onClick={advance}>
               <PrimaryIcon size={16} aria-hidden />
               {primaryLabel[next as keyof typeof primaryLabel]}
             </Button>
@@ -125,6 +128,24 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
             <span className="font-semibold">Out of stock.</span>{" "}
             {short.map((n) => `${n.label} needs ${n.need} ${n.item?.unit ?? ""}, has ${n.item?.qty ?? 0}`).join("; ")}. This order can&apos;t start
             until it is restocked (Inventory → Stock in), or cancel the order.
+          </span>
+        </p>
+      )}
+
+      {downpaymentBlocked && (
+        <p role="alert" className="flex items-start gap-2 rounded-lg bg-pending-tint p-3 text-sm">
+          <TriangleAlert size={20} aria-hidden className="shrink-0" />
+          <span>
+            {requiredDownpaymentOf(order) === null ? (
+              <>
+                <span className="font-semibold">Set the final price first.</span> The customer then pays the downpayment by GCash on the tracking page.
+              </>
+            ) : (
+              <>
+                <span className="font-semibold">Downpayment not confirmed yet.</span> {formatPeso(downpaymentMissing(order))} of the required{" "}
+                {formatPeso(requiredDownpaymentOf(order) ?? 0)} is still missing. Confirm the customer&apos;s GCash payment in the Price card.
+              </>
+            )}
           </span>
         </p>
       )}
@@ -328,6 +349,22 @@ function PaymentsCard({ order }: { order: Order }) {
         <span className="text-slate">Paid so far</span>
         <span className="tabular">{formatPeso(paid)}</span>
       </div>
+      {order.downpayment && (
+        <div className="flex justify-between gap-3">
+          <span className="text-slate">
+            Required downpayment
+            <span className="block text-xs">{downpaymentText(order.downpayment)}</span>
+          </span>
+          <span className="tabular text-right">
+            {requiredDownpaymentOf(order) === null ? "After the final price" : formatPeso(requiredDownpaymentOf(order) ?? 0)}
+            {requiredDownpaymentOf(order) !== null && (
+              <span className={cn("block text-xs font-semibold", downpaymentMissing(order) > 0 ? "text-pending" : "text-completed")}>
+                {downpaymentMissing(order) > 0 ? `${formatPeso(downpaymentMissing(order))} missing` : "Met"}
+              </span>
+            )}
+          </span>
+        </div>
+      )}
       <div className="flex justify-between border-t border-border pt-2 font-semibold">
         <span>Balance</span>
         <span className="tabular">{formatPeso(balance)}</span>
@@ -343,10 +380,11 @@ function PaymentsCard({ order }: { order: Order }) {
                   {p.reference && <span className="font-normal text-slate"> · ref {p.reference}</span>}
                 </span>
                 <span className="text-xs text-slate">
-                  {formatDateTime(p.at)} · {p.by}
+                  {formatDateTime(p.at)} · {p.source === "online" ? `confirmed by ${p.by}` : p.by}
                   {p.note && ` · ${p.note}`}
                 </span>
               </div>
+              {p.hasReceipt && <ReceiptButton orderRef={order.ref} paymentId={p.id} compact />}
             </li>
           ))}
         </ol>
@@ -434,7 +472,8 @@ function PriceCard({ order, locked }: { order: Order; locked: boolean }) {
   const otherServices = order.items.filter((i) => i.kind !== "document").reduce((s, i) => s + itemTotal(i), 0);
   const toConfirm = quoteCount(order);
   // Business rule (014_payments.sql): once a GCash payment is sent, the price stays as paid
-  const onlineLocked = order.paymentInfo?.amount !== null && order.paymentInfo?.amount !== undefined && (order.paymentInfo.status === "pending_verification" || order.paymentInfo.status === "paid");
+  // Business rule (015): the price can change, but not below what was paid, and not while a GCash payment waits to be checked
+  const onlineLocked = order.paymentInfo?.status === "pending_verification";
 
   const [amount, setAmount] = useState((order.final?.amount ?? estimate).toFixed(2));
   const [note, setNote] = useState(order.final?.note ?? "");
@@ -476,7 +515,7 @@ function PriceCard({ order, locked }: { order: Order; locked: boolean }) {
 
       {onlineLocked && !locked && (
         <p className="rounded-lg bg-bg px-3 py-2 text-xs text-slate">
-          Paid by GCash, so the price can&apos;t change. Reject the payment first if it really has to change.
+          A GCash payment is waiting to be checked. Confirm or reject it before changing the price.
         </p>
       )}
       {locked || onlineLocked ? (
@@ -610,7 +649,7 @@ function OnlinePayment({ order }: { order: Order }) {
           {info.rejectReason && <> · {info.rejectReason}</>}
         </p>
       )}
-      {info.status === "rejected" && <p className="text-xs text-slate">Collect the payment at pickup.</p>}
+      {info.status === "rejected" && <p className="text-xs text-slate">The customer can send it again on the tracking page, or pay at the counter.</p>}
       {info.hasReceipt && <ReceiptButton orderRef={order.ref} />}
       {info.method === "gcash" && !info.hasReceipt && info.status !== "unpaid" && <p className="text-xs text-slate">No receipt uploaded.</p>}
       {pending && (
@@ -619,6 +658,25 @@ function OnlinePayment({ order }: { order: Order }) {
             Open the shop&apos;s GCash app and find reference <b>{info.reference}</b> for {formatPeso(info.amount ?? 0)}. A receipt or a number alone
             isn&apos;t proof.
           </p>
+          <div className="flex flex-col gap-1 rounded-lg bg-bg px-3 py-2 text-xs">
+            <div className="flex justify-between gap-3">
+              <span className="text-slate">Amount sent</span>
+              <span className="tabular font-semibold">{formatPeso(info.amount ?? 0)}</span>
+            </div>
+            {requiredDownpaymentOf(order) !== null && downpaymentMissing(order) > 0 && (
+              <div className="flex justify-between gap-3">
+                <span className="text-slate">Downpayment still needed</span>
+                <span className="tabular">
+                  {formatPeso(downpaymentMissing(order))}
+                  {(info.amount ?? 0) >= downpaymentMissing(order) ? " · covered" : " · not enough"}
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between gap-3">
+              <span className="text-slate">Balance before this payment</span>
+              <span className="tabular">{formatPeso(balanceDue(order))}</span>
+            </div>
+          </div>
           <div className="flex justify-end gap-2">
             <Button size="md" variant="dangerOutline" disabled={saving} onClick={() => setRejectOpen(true)}>
               Reject
@@ -636,7 +694,7 @@ function OnlinePayment({ order }: { order: Order }) {
         onClose={() => setRejectOpen(false)}
         onConfirm={async (reason) => {
           setSaving(true);
-          if (await staff.verifyPayment(order.ref, false, reason)) toast({ message: "Payment rejected. The customer sees the reason and pays at pickup." });
+          if (await staff.verifyPayment(order.ref, false, reason)) toast({ message: "Payment rejected. The customer sees the reason on the tracking page and can send it again." });
           setSaving(false);
         }}
       />
@@ -645,14 +703,15 @@ function OnlinePayment({ order }: { order: Order }) {
 }
 
 // The customer's GCash receipt, shown inside the site with a link that works for 5 minutes
-function ReceiptButton({ orderRef }: { orderRef: string }) {
+// paymentId: the screenshot kept with a confirmed payment (016); otherwise the one waiting to be checked
+function ReceiptButton({ orderRef, paymentId, compact }: { orderRef: string; paymentId?: number; compact?: boolean }) {
   const toast = useToast();
   const [url, setUrl] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const open = async () => {
     setOpening(true);
     try {
-      const link = await getReceiptLink(orderRef, "view");
+      const link = await getReceiptLink(orderRef, "view", paymentId);
       if (link.ok) setUrl(link.url);
       else toast({ kind: "error", message: link.error });
     } catch {
@@ -662,9 +721,9 @@ function ReceiptButton({ orderRef }: { orderRef: string }) {
   };
   return (
     <>
-      <Button size="md" variant="secondary" disabled={opening} onClick={open} className="self-start">
+      <Button size="md" variant={compact ? "ghost" : "secondary"} disabled={opening} onClick={open} className="self-start" aria-label={compact ? "View screenshot" : undefined}>
         <Eye size={16} aria-hidden />
-        {opening ? "Opening…" : "View receipt"}
+        {compact ? "" : opening ? "Opening…" : "View receipt"}
       </Button>
       <Modal wide open={url !== null} onClose={() => setUrl(null)} title={`GCash receipt · ${orderRef}`} description="The link works for 5 minutes. Check the amount, name and reference in the GCash app too.">
         {url && (

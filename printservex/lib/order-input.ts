@@ -29,7 +29,7 @@ export type PlaceOrderInput = {
   items: PlaceOrderItem[];
   walkIn: boolean; // made by staff at the counter (S5); the server checks they are signed in
   checkoutId: string | null; // one per checkout form: sending it twice never makes two orders
-  payment: PlaceOrderPayment | null; // null = a form from before the Payment step (treated as cash at pickup)
+  payment: PlaceOrderPayment | null; // null = a form from before the Payment step (refused for online orders)
   expectedTotal: number | null; // the total the customer saw; GCash orders are refused if the server's differs
 };
 
@@ -38,6 +38,7 @@ export type PlaceOrderInput = {
 export type PlaceOrderPayment = {
   method: PaymentMethod;
   reference: string | null; // GCash only, already cleaned (normalizeGcashRef)
+  payFull: boolean; // pay the whole total now instead of the required downpayment (the server works out both)
   receiptPath: string | null;
   receiptName: string | null;
 };
@@ -195,12 +196,14 @@ export function parsePlaceOrderInput(raw: unknown): PlaceOrderInput | null {
     const hasReceipt = p.receiptPath !== null && p.receiptPath !== undefined;
     if (hasReceipt && (!str(p.receiptPath, 400) || !str(p.receiptName, 255))) return null;
     if (p.reference !== null && p.reference !== undefined && !str(p.reference, 60)) return null;
+    if (p.payFull !== undefined && typeof p.payFull !== "boolean") return null;
     const reference = typeof p.reference === "string" ? normalizeGcashRef(p.reference) : "";
     // A reference or a receipt only belongs to GCash
     if (p.method === "cash" && (reference !== "" || hasReceipt)) return null;
     payment = {
       method: p.method,
       reference: reference || null,
+      payFull: p.payFull === true,
       receiptPath: hasReceipt ? (p.receiptPath as string) : null,
       receiptName: hasReceipt ? (p.receiptName as string) : null,
     };

@@ -74,3 +74,26 @@ export async function trackOrder(refInput: string, codeInput: string): Promise<T
     },
   };
 }
+
+/**
+ * For a customer action on the tracking page (sending a GCash payment): the same check as the
+ * lookup above — reference number AND the last 4 digits of the contact number, with the same
+ * limit on wrong tries. Returns the order's reference number in capitals, or why not.
+ */
+export async function checkTrackAccess(refInput: string, codeInput: string): Promise<{ ok: true; ref: string } | { ok: false; error: string }> {
+  if (typeof refInput !== "string" || typeof codeInput !== "string") return { ok: false, error: "Look up your order again." };
+  const ref = refInput.trim().toUpperCase();
+  const last4 = codeInput.replace(/\D/g, "");
+  if (!REF_PATTERN.test(ref) || last4.length !== 4) return { ok: false, error: "Look up your order again." };
+  const attempt = await recordTry(ref);
+  if (attempt && attempt.count > MAX_WRONG_TRIES) return { ok: false, error: "Too many tries. Please wait an hour, or call the shop." };
+  const { data, error } = await supabaseAdmin.from("orders").select("customer_phone").eq("ref", ref).maybeSingle();
+  if (error) {
+    if (attempt) await supabaseAdmin.from("track_attempts").delete().eq("id", attempt.id);
+    return { ok: false, error: "We couldn't reach the server. Please try again." };
+  }
+  if (!data || !normalizePhone(data.customer_phone).endsWith(last4)) return { ok: false, error: "Look up your order again." };
+  if (attempt) await supabaseAdmin.from("track_attempts").delete().eq("id", attempt.id);
+  return { ok: true, ref };
+}
+

@@ -13,15 +13,15 @@ const STEPS: Step[] = [
   },
   {
     icon: Hash,
-    title: "Get your reference number",
-    short: "Use it to check your order status.",
-    long: "Use it with your contact number to check your status anytime.",
+    title: "Pay by GCash, get your reference number",
+    short: "Pay the downpayment by GCash, then track your order.",
+    long: "Pay the required downpayment by GCash. Then use your reference number and contact number to check your status anytime.",
   },
   {
     icon: Store,
-    title: "Pick up and pay at the shop",
+    title: "Pay the balance and pick up",
     short: "Show your reference number at the counter.",
-    long: "We'll mark it Ready for Pickup. Show your reference number and pay at the counter.",
+    long: "We'll mark it Ready for Pickup. Pay any balance by GCash on the tracking page, then show your reference number at the counter.",
   },
 ];
 

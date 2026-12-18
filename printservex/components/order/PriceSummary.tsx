@@ -117,7 +117,7 @@ export function PriceSummary({ chosen, lines, catalog, totals, prices, primary, 
         </span>
       </div>
       {note && <p className="-mt-2 text-right text-xs font-medium text-slate">{note}</p>}
-      <p className="text-xs text-slate">{compact ? "Estimate. Confirm the final price after checking the order." : "Staff confirm the final price. You pay at pickup."}</p>
+      <p className="text-xs text-slate">{compact ? "Estimate. Confirm the final price after checking the order." : "Staff confirm the final price. You pay by GCash."}</p>
 
       <Button size={size} onClick={primary.onClick} disabled={primary.disabled}>
         {primary.label}

@@ -69,7 +69,31 @@ async function cleanOldReceipts(): Promise<number> {
   return orders.length;
 }
 
-// 2. Upload folders (one per order attempt) that no order uses
+// 1c. Screenshots kept with confirmed payments of the same old, closed orders (supabase/016)
+async function cleanOldPaymentReceipts(): Promise<number> {
+  const before = new Date(Date.now() - KEEP_DAYS * 86_400_000).toISOString();
+  const { data, error } = await supabaseAdmin
+    .from("order_payments")
+    .select("id, receipt_path, orders!inner(created_at, status)")
+    .not("receipt_path", "is", null)
+    .lt("orders.created_at", before)
+    .in("orders.status", ["completed", "cancelled"])
+    .limit(500);
+  if (error?.code === "42703" || error?.code === "42P01" || error?.code === "PGRST200") return 0; // 015/016 not run yet
+  if (error) throw new Error(`Finding old payment screenshots failed: ${error.message}`);
+  const payments = (data ?? []).filter((p) => p.receipt_path);
+  if (payments.length === 0) return 0;
+
+  await removeFiles(payments.map((p) => p.receipt_path as string));
+  const { error: updateError } = await supabaseAdmin
+    .from("order_payments")
+    .update({ receipt_path: null })
+    .in("id", payments.map((p) => p.id));
+  if (updateError) throw new Error(`Clearing payment screenshot paths failed: ${updateError.message}`);
+  return payments.length;
+}
+
+// 2. Upload folders (one per order attempt, or "pay-…" per tracking-page payment) that nothing uses
 async function cleanAbandonedUploads(): Promise<number> {
   const bucket = supabaseAdmin.storage.from(ORDER_FILES_BUCKET);
   const { data: folders, error } = await bucket.list("", { limit: 1000 });
@@ -96,7 +120,14 @@ async function cleanAbandonedUploads(): Promise<number> {
       .select("id", { count: "exact", head: true })
       .like("receipt_path", `${folder.name}/%`);
     if (receiptError && receiptError.code !== "42703") continue; // not sure: keep the files
-    if (!receipts) stale.push(...files.map((f) => `${folder.name}/${f.name}`));
+    if (receipts) continue;
+    // A confirmed payment keeps its screenshot (016), even after the customer sent a newer one
+    const { count: kept, error: keptError } = await supabaseAdmin
+      .from("order_payments")
+      .select("id", { count: "exact", head: true })
+      .like("receipt_path", `${folder.name}/%`);
+    if (keptError && keptError.code !== "42703" && keptError.code !== "42P01") continue; // not sure: keep the files
+    if (!kept) stale.push(...files.map((f) => `${folder.name}/${f.name}`));
   }
 
   await removeFiles(stale);
@@ -104,7 +135,7 @@ async function cleanAbandonedUploads(): Promise<number> {
 }
 
 export async function cleanupFiles(): Promise<CleanupResult> {
-  const orderFiles = (await cleanOldOrderFiles()) + (await cleanOldReceipts());
+  const orderFiles = (await cleanOldOrderFiles()) + (await cleanOldReceipts()) + (await cleanOldPaymentReceipts());
   const abandonedFiles = await cleanAbandonedUploads();
   // Wrong Track-order tries only matter for an hour (lib/track.ts); remove those older than a day
   const dayAgo = new Date(Date.now() - 86_400_000).toISOString();

@@ -91,6 +91,11 @@ The values are in Supabase and Vercel. They are never written in this repository
    on the order page, the balance collected at pickup, and a printable receipt. Also the design check for
    tarpaulins and other large-format files (Approve / Request revision; printing can't start before approval),
    and the 1×1 / 2×2 ID photo sizes for the print sheet. Copies past payments into the history. Safe to run again.
+16. `supabase/016_gcash_downpayment.sql` – **GCash only** for online orders (Cash on Pickup removed; staff can
+   still record cash at the counter) and a **required downpayment**: Settings → Payment → percentage or fixed amount
+   (starts at 100% = the whole total). Online orders can't start printing until the downpayment is confirmed.
+   Customers can send more GCash payments (or send again after a rejection) on the tracking page. Run it **before**
+   deploying the matching code. Then check Settings → Payment: GCash on, QR uploaded, downpayment set.
 
 After that, sign in as the owner and add the other staff on the Users page.
 
@@ -211,6 +216,13 @@ Vercel → Settings → Environment Variables; without it the cleanup never runs
   `staff_verify_payment` and `staff_complete_order` (staff can't insert rows directly). The database works out
   Unpaid / Partially paid / Fully paid, refuses more than the balance, and won't let a final price go below what
   was already paid. Order status and payment status are separate. Receipt: `/staff/print/receipt/[ref]`.
+- **GCash-only checkout (016):** online customers pay by GCash only, at least the required downpayment
+  (`lib/payments.ts` `requiredDownpayment`, Settings → Payment). The rule is copied onto each order, so changing it
+  never changes old orders. Orders with a price confirmed by staff are placed without paying; after the final price is
+  set, the customer pays the downpayment on the tracking page (`components/track/PayOnline.tsx`,
+  `lib/track-payment.ts` → `customer_submit_payment`, which only the server can call, after the same reference +
+  last-4-digits check as tracking). One GCash payment waits for checking at a time; each confirmed one becomes a row
+  in `order_payments` with its screenshot. A trigger blocks Start processing until the downpayment is confirmed.
 - **Design check (015):** large-format and design lines with a file start as "Checking design". Staff approve or
   ask for a revision (the customer sees the note on the tracking page); the database blocks Start processing until
   approved.

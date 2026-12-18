@@ -99,16 +99,26 @@ export async function verifyPayment(ref: string, approve: boolean, reason: strin
 }
 
 // The customer's GCash receipt: a link that works for 5 minutes, for signed-in staff only
-export async function getReceiptLink(ref: string, mode: "view" | "download" = "view"): Promise<{ ok: true; url: string } | Fail> {
+// paymentId: the screenshot kept with one confirmed payment (supabase/016); without it, the order's
+// latest GCash screenshot (the one waiting to be checked, or the last one sent)
+export async function getReceiptLink(ref: string, mode: "view" | "download" = "view", paymentId?: number): Promise<{ ok: true; url: string } | Fail> {
   if (!isRef(ref) || (mode !== "view" && mode !== "download")) return FAILED;
+  if (paymentId !== undefined && !(Number.isInteger(paymentId) && paymentId > 0)) return FAILED;
   if (!(await getCurrentStaff())) return SIGNED_OUT;
   const supabase = await createStaffClient();
-  const { data: order } = await supabase.from("orders").select("receipt_path").eq("ref", ref).maybeSingle();
-  if (!order?.receipt_path) return { ok: false, error: "This order has no receipt. Receipts are kept for 30 days." };
-  const name = `receipt-${ref}.${String(order.receipt_path).split(".").pop()}`;
+  let path: string | null = null;
+  if (paymentId === undefined) {
+    const { data: order } = await supabase.from("orders").select("receipt_path").eq("ref", ref).maybeSingle();
+    path = order?.receipt_path ?? null;
+  } else {
+    const { data: payment } = await supabase.from("order_payments").select("receipt_path, orders!inner(ref)").eq("id", paymentId).eq("orders.ref", ref).maybeSingle();
+    path = payment?.receipt_path ?? null;
+  }
+  if (!path) return { ok: false, error: "This payment has no screenshot. Screenshots are kept for 30 days." };
+  const name = `receipt-${ref}.${String(path).split(".").pop()}`;
   const { data, error } = await supabase.storage
     .from(ORDER_FILES_BUCKET)
-    .createSignedUrl(order.receipt_path, 300, mode === "download" ? { download: name } : undefined);
+    .createSignedUrl(path, 300, mode === "download" ? { download: name } : undefined);
   if (error || !data) {
     console.error("getReceiptLink:", error?.message);
     return { ok: false, error: "The receipt couldn't be opened. Try again." };

@@ -22,19 +22,27 @@ const ORDER_CHILDREN =
 const COLUMNS_015 =
   ", design_status, design_note, design_reviewed_label, design_reviewed_at, " +
   "order_payments(id, amount, method, reference, note, source, received_at, recorded_label)";
-export const ORDER_SELECT = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN + COLUMNS_015;
+// Required downpayment rule and the screenshot of each confirmed payment (supabase/016_gcash_downpayment.sql)
+const COLUMNS_016 =
+  ", design_status, design_note, design_reviewed_label, design_reviewed_at, downpayment_type, downpayment_value, " +
+  "order_payments(id, amount, method, reference, note, source, received_at, recorded_label, receipt_path)";
+export const ORDER_SELECT = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN + COLUMNS_016;
+const ORDER_SELECT_BEFORE_016 = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN + COLUMNS_015;
 const ORDER_SELECT_BEFORE_015 = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN;
 const ORDER_SELECT_BEFORE_014 = ORDER_COLUMNS + ORDER_CHILDREN;
 
 // "Not set up yet" errors: 42703 = unknown column, PGRST200 = unknown table link (e.g. order_payments)
 const missing = (code?: string) => code === "42703" || code === "PGRST200";
 
-// Runs an orders query with the newest columns, or without them if 015 / 014 haven't been run yet,
+// Runs an orders query with the newest columns, or without them if 016 / 015 / 014 haven't been run yet,
 // so the site keeps working while the database is being updated.
 export async function selectOrders<T extends { error: { code?: string; message: string } | null }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
   const result = await run(ORDER_SELECT);
   if (!missing(result.error?.code)) return result;
-  console.error("Design/payment history not loaded (run supabase/015_partial_payments_design_review.sql?)", result.error?.message);
+  console.error("Downpayment not loaded (run supabase/016_gcash_downpayment.sql?)", result.error?.message);
+  const before016 = await run(ORDER_SELECT_BEFORE_016);
+  if (!missing(before016.error?.code)) return before016;
+  console.error("Design/payment history not loaded (run supabase/015_partial_payments_design_review.sql?)", before016.error?.message);
   const before015 = await run(ORDER_SELECT_BEFORE_015);
   if (!missing(before015.error?.code)) return before015;
   console.error("Payment columns not loaded (run supabase/014_payments.sql?)", before015.error?.message);
@@ -101,7 +109,11 @@ export type OrderRow = {
     source: PaymentRecord["source"];
     received_at: string;
     recorded_label: string;
+    receipt_path?: string | null; // never sent to the browser: only whether there is one
   }[];
+  // Missing (undefined) before 016 is run
+  downpayment_type?: "percent" | "fixed" | null;
+  downpayment_value?: number | null;
 };
 
 // Numeric columns can arrive as text, so always pass them through Number()
@@ -134,8 +146,8 @@ export function rowToOrder(row: OrderRow): Order {
     status: row.status,
     history: [...row.order_status_history]
       .sort((a, b) => a.at.localeCompare(b.at))
-      // The database writes "Paid ₱120.00 gcash"; show it as "online payment" (PAYMENT_LABELS)
-      .map((h) => ({ status: h.status, at: h.at, by: h.actor_label, note: h.note?.replace(/^(Paid ₱[\d,.]+) gcash\b/, "$1 online payment") ?? undefined })),
+      // The database writes "Paid ₱120.00 gcash"; show it as "GCash" (PAYMENT_LABELS)
+      .map((h) => ({ status: h.status, at: h.at, by: h.actor_label, note: h.note?.replace(/^(Paid ₱[\d,.]+) gcash\b/, "$1 GCash") ?? undefined })),
     createdAt: row.created_at,
   };
   if (row.final_amount !== null) order.final = { amount: Number(row.final_amount), note: row.final_note ?? "" };
@@ -166,7 +178,11 @@ export function rowToOrder(row: OrderRow): Order {
         source: p.source,
         at: p.received_at,
         by: p.recorded_label,
+        hasReceipt: Boolean(p.receipt_path),
       }));
+  }
+  if (row.downpayment_type && row.downpayment_value !== null && row.downpayment_value !== undefined) {
+    order.downpayment = { type: row.downpayment_type, value: Number(row.downpayment_value) };
   }
   // The method chosen at checkout and what happened to it (orders from before 014 have no method)
   if (row.payment_method && row.payment_status) {

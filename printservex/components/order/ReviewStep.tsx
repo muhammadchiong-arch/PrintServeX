@@ -14,6 +14,7 @@ type ReviewStepProps = {
   catalog: Catalog;
   prices: Prices;
   payment: PaymentChoice;
+  payNow: number | null; // GCash paid with this order (null = cash at the counter, or paid after staff set the price)
   onEdit: (step: number) => void;
 };
 
@@ -29,7 +30,7 @@ function CardTitle({ title, onEdit }: { title: string; onEdit: () => void }) {
 }
 
 // Step 5: everything the customer entered, grouped by service, before they submit
-export function ReviewStep({ details, chosen, lines, totals, catalog, prices, payment, onEdit }: ReviewStepProps) {
+export function ReviewStep({ details, chosen, lines, totals, catalog, prices, payment, payNow, onEdit }: ReviewStepProps) {
   const sizeIds = catalog.sizes.map((s) => s.id);
   const note = quoteNote(totals.quoteCount);
 
@@ -84,27 +85,36 @@ export function ReviewStep({ details, chosen, lines, totals, catalog, prices, pa
             <span className="text-slate">Payment method</span>
             <span className="font-semibold">{METHOD_LABELS[payment.method]}</span>
           </div>
-          <div className="flex justify-between gap-3">
-            <span className="text-slate">{payment.method === "gcash" ? "Amount" : "Amount due"}</span>
-            <span className="tabular font-semibold">{formatPeso(totals.total)}</span>
-          </div>
-          <div className="flex justify-between gap-3">
-            <span className="text-slate">Payment status</span>
-            <span className="text-right font-medium">{PAYMENT_STATUS_LABELS[payment.method === "gcash" ? "pending_verification" : "unpaid"]}</span>
-          </div>
-          {payment.method === "gcash" && (
+          {payNow !== null ? (
             <>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate">Paid now by GCash</span>
+                <span className="tabular font-semibold">{formatPeso(payNow)}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate">Remaining balance</span>
+                <span className="tabular font-medium">{formatPeso(Math.max(0, totals.total - payNow))}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate">Payment status</span>
+                <span className="text-right font-medium">{PAYMENT_STATUS_LABELS.pending_verification}</span>
+              </div>
               <div className="flex justify-between gap-3">
                 <span className="text-slate">GCash reference</span>
                 <span className="tabular font-medium">{normalizeGcashRef(payment.reference)}</span>
               </div>
               {payment.receipt && (
                 <div className="flex justify-between gap-3">
-                  <span className="text-slate">Receipt</span>
+                  <span className="text-slate">Screenshot</span>
                   <span className="min-w-0 truncate font-medium">{payment.receipt.name}</span>
                 </div>
               )}
             </>
+          ) : (
+            <div className="flex justify-between gap-3">
+              <span className="text-slate">Payment status</span>
+              <span className="text-right font-medium">{PAYMENT_STATUS_LABELS.unpaid}</span>
+            </div>
           )}
         </Card>
       )}
@@ -116,9 +126,11 @@ export function ReviewStep({ details, chosen, lines, totals, catalog, prices, pa
         </div>
         {note && <p className="text-xs font-medium text-slate">{note}: staff confirm those prices after checking your order.</p>}
         <p className="text-xs text-slate">
-          {payment.method === "gcash"
-            ? "Staff check your order and your GCash payment. It is marked paid only after they confirm it."
-            : "Staff check your order and confirm the final price. You pay at pickup."}
+          {payNow !== null
+            ? "Staff check your order and your GCash payment. It counts only after they confirm it."
+            : payment.method === "cash"
+              ? "The customer pays cash at the counter."
+              : "Staff confirm the final price first. Then pay the downpayment by GCash on the tracking page."}
         </p>
       </Card>
     </div>

@@ -1,6 +1,6 @@
 import { isLaminationSize, LAMINATION_LABELS, printedSheets } from "@/lib/price";
 import { areaSqFt, BACKGROUND_LABELS, sizeText, type LineDetails, type ServiceKind } from "@/lib/services";
-import type { PaymentStatus } from "@/lib/payments";
+import { requiredDownpayment, type DownpaymentRule, type PaymentStatus } from "@/lib/payments";
 import type { OrderStatus } from "@/lib/status";
 
 // One line of an order: a service with its options, and at most one file.
@@ -50,6 +50,7 @@ export type Order = {
   paymentInfo?: PaymentInfo; // chosen at checkout (Step 4); missing on orders from before it existed
   payments?: PaymentRecord[]; // every payment received, oldest first (missing before 015 is run)
   design?: DesignReview; // tarpaulin / design orders with the customer's file (supabase/015)
+  downpayment?: DownpaymentRule; // online orders from 016 on: the rule when the order was placed
 };
 
 // One payment received (supabase/015 order_payments). Payments are never edited or deleted.
@@ -62,6 +63,7 @@ export type PaymentRecord = {
   source: "counter" | "online" | "before_015"; // before_015 = copied from an order paid before payment history existed
   at: string;
   by: string; // staff name
+  hasReceipt?: boolean; // a GCash screenshot is kept with this payment (staff open it with a short-lived link)
 };
 
 // Business rule: large-format and design orders with the customer's own file are checked by staff
@@ -107,7 +109,7 @@ export type PaymentInfo = {
 
 // "gcash" is the value saved in the database (supabase/006, 008). People see "Online payment":
 // GCash, Maya or a bank transfer, checked by staff at the counter.
-export const PAYMENT_LABELS: Record<PaymentMethod, string> = { cash: "Cash", gcash: "Online payment" };
+export const PAYMENT_LABELS: Record<PaymentMethod, string> = { cash: "Cash", gcash: "GCash" };
 
 // Prices are stored per item when the order is placed, so later price changes don't affect it
 export function itemPrinting(i: OrderItem): number {
@@ -149,6 +151,20 @@ export const estimatedTotal = (o: Order) => o.items.reduce((sum, i) => sum + ite
 
 // The amount the customer pays: the final price if staff set one, otherwise the estimate
 export const amountDue = (o: Order) => o.final?.amount ?? estimatedTotal(o);
+
+// The required downpayment in pesos (supabase/016). null = none required (walk-ins, older orders),
+// or not known yet (a price confirmed by staff and no final price yet).
+export function requiredDownpaymentOf(o: Order): number | null {
+  if (!o.downpayment) return null;
+  if (quoteCount(o) > 0 && !o.final) return null;
+  return requiredDownpayment(amountDue(o), o.downpayment);
+}
+// How much of the required downpayment is still missing (0 = enough confirmed to start printing)
+export function downpaymentMissing(o: Order): number {
+  const required = requiredDownpaymentOf(o);
+  if (required === null) return 0;
+  return Math.max(0, Math.round((required - paidSoFar(o)) * 100) / 100);
+}
 
 // "A4 · Bond 80gsm · B&W · 24 pp × 2 · Binding" or "White background · × 2"
 export function describeItem(i: OrderItem): string {
