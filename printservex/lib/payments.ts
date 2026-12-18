@@ -47,7 +47,7 @@ export const PAYMENT_FALLBACK: PaymentSettings = {
 // What was chosen in Step 4. The receipt file is uploaded with the order files.
 // payFull: pay the whole total now instead of only the required downpayment.
 // method: always GCash for customers; staff entering a walk-in can choose cash.
-// amountText: walk-in downpayment typed by staff (the amount received now; at least the required downpayment).
+// amountText: the downpayment / partial amount typed (at least the required downpayment; empty = the minimum).
 export type PaymentChoice = { method: PaymentMethod | null; reference: string; receipt: File | null; payFull: boolean; amountText: string };
 export const EMPTY_PAYMENT: PaymentChoice = { method: null, reference: "", receipt: null, payFull: false, amountText: "" };
 export const WALK_IN_PAYMENT: PaymentChoice = { ...EMPTY_PAYMENT, payFull: true };
@@ -93,25 +93,26 @@ export function checkReceipt(file: File | { name: string; size: number }): strin
 export const gcashReady = (settings: PaymentSettings) => settings.gcashEnabled && Boolean(settings.qrUrl);
 export const GCASH_OFF = "Online payment isn't available right now. Please call or visit the shop to order.";
 
-// What the customer pays now in Step 4 (null = nothing now: a price confirmed by staff first)
-export function amountToPayNow(settings: PaymentSettings, order: { quoteCount: number; total: number }, payFull: boolean): number | null {
-  if (order.quoteCount > 0 || order.total <= 0) return null;
-  return payFull ? order.total : requiredDownpayment(order.total, settings.downpayment);
-}
 
-// Walk-in: what staff receive now (null = nothing now: a price confirmed by staff first, recorded later)
-export function walkInAmount(choice: PaymentChoice, order: { quoteCount: number; total: number }): number | null {
+
+
+// What is paid now (online: by GCash, checked by an admin; walk-in: received by staff).
+// Full payment = the whole total. Downpayment / partial payment = the amount typed, or the required
+// downpayment when nothing is typed. null = nothing now (a price confirmed by staff first). NaN = not a number.
+export function chosenAmount(settings: PaymentSettings, order: { quoteCount: number; total: number }, choice: PaymentChoice): number | null {
   if (order.quoteCount > 0 || order.total <= 0) return null;
   if (choice.payFull) return order.total;
+  if (choice.amountText.trim() === "") return requiredDownpayment(order.total, settings.downpayment);
   const value = Number(choice.amountText);
   return Number.isFinite(value) ? Math.round(value * 100) / 100 : NaN;
 }
 
-export function walkInAmountProblem(amount: number | null, settings: PaymentSettings, total: number): string | null {
+// Business rule: at least the required downpayment, never more than the total
+export function payAmountProblem(amount: number | null, settings: PaymentSettings, total: number): string | null {
   if (amount === null) return null;
-  if (!Number.isFinite(amount) || amount <= 0) return "Enter the amount received.";
+  if (!Number.isFinite(amount) || amount <= 0) return "Enter the amount to pay.";
   const required = requiredDownpayment(total, settings.downpayment);
-  if (amount < required) return `The required downpayment is ${formatAmount(required)}.`;
+  if (amount < required) return `The minimum downpayment is ${formatAmount(required)}.`;
   if (amount > total) return `The order total is only ${formatAmount(total)}.`;
   return null;
 }
@@ -136,17 +137,18 @@ export function paymentProblem(
   walkIn: boolean,
 ): string | null {
   if (walkIn) {
-    const amount = walkInAmount(choice, order);
+    const amount = chosenAmount(settings, order, choice);
     if (amount === null) return null; // paid after staff set the final price
     if (!choice.method) return "Choose cash or GCash.";
-    const amountProblem = walkInAmountProblem(amount, settings, order.total);
+    const amountProblem = payAmountProblem(amount, settings, order.total);
     if (amountProblem) return amountProblem;
     return choice.method === "cash" ? null : gcashDetailsProblem(choice, false);
   }
   // Online: GCash only
   if (!gcashReady(settings)) return GCASH_OFF;
-  if (amountToPayNow(settings, order, choice.payFull) === null) return null; // pays after staff confirm the price
-  return gcashDetailsProblem(choice, settings.receiptRequired);
+  const amount = chosenAmount(settings, order, choice);
+  if (amount === null) return null; // pays after staff confirm the price
+  return payAmountProblem(amount, settings, order.total) ?? gcashDetailsProblem(choice, settings.receiptRequired);
 }
 
 // Receipt number of one payment (order_payments.id): "PR-000123". Not a BIR official receipt.

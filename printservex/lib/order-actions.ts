@@ -15,7 +15,7 @@ import {
   type PrepareUploadsResult,
 } from "@/lib/order-input";
 import type { Order, OrderItem } from "@/lib/orders";
-import { amountToPayNow, checkGcashRef, checkReceipt, GCASH_OFF, gcashReady, walkInAmountProblem } from "@/lib/payments";
+import { checkGcashRef, checkReceipt, GCASH_OFF, gcashReady, payAmountProblem, requiredDownpayment } from "@/lib/payments";
 import { photoSizeText, priceLine } from "@/lib/price";
 import { getPricingData, toPrices } from "@/lib/pricing-data";
 import { checkLineDetails } from "@/lib/services";
@@ -251,11 +251,12 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
   if (!staff) {
     if (method !== "gcash") return { ok: false, error: "Online orders are paid by GCash. Go back to Payment." };
     if (!gcashReady(settings)) return { ok: false, error: GCASH_OFF };
-    amount = amountToPayNow(settings, { quoteCount: quotes, total }, input.payment.payFull);
-  } else if (quotes === 0 && total > 0) {
-    // Walk-in: staff record what they received now (full payment or at least the required downpayment)
-    amount = input.payment.payFull ? total : input.payment.amount;
-    const problem = amount === null ? "Enter the amount received." : walkInAmountProblem(amount, settings, total);
+  }
+  if (quotes === 0 && total > 0) {
+    // Full payment, or a downpayment / partial payment of at least the required downpayment.
+    // Online: nothing typed = the required downpayment. Walk-in: staff type what they received.
+    amount = input.payment.payFull ? total : (input.payment.amount ?? (staff ? null : requiredDownpayment(total, settings.downpayment)));
+    const problem = amount === null ? "Enter the amount received." : payAmountProblem(amount, settings, total);
     if (problem) return { ok: false, error: problem };
   }
   const paysNow = amount !== null;

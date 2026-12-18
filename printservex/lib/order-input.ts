@@ -39,7 +39,7 @@ export type PlaceOrderPayment = {
   method: PaymentMethod;
   reference: string | null; // GCash only, already cleaned (normalizeGcashRef)
   payFull: boolean; // pay the whole total now instead of the required downpayment (the server works out both)
-  amount: number | null; // walk-in downpayment received now (staff only; online amounts are worked out by the server)
+  amount: number | null; // downpayment / partial amount typed (null = the required downpayment); checked on the server
   receiptPath: string | null;
   receiptName: string | null;
 };

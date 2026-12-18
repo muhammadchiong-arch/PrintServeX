@@ -6,15 +6,14 @@ import { cn } from "@/lib/cn";
 import { formatPeso } from "@/lib/format";
 import type { PaymentMethod } from "@/lib/orders";
 import {
-  amountToPayNow,
+  chosenAmount,
   checkGcashRef,
   downpaymentText,
   GCASH_OFF,
   gcashReady,
   PAYMENT_STATUS_LABELS,
   requiredDownpayment,
-  walkInAmount,
-  walkInAmountProblem,
+  payAmountProblem,
   type PaymentChoice,
   type PaymentSettings,
 } from "@/lib/payments";
@@ -54,8 +53,11 @@ function Problem({ text }: { text: string }) {
 
 function CustomerPayment({ settings, choice, total, quoteCount, showProblems, problem, onChange }: PaymentStepProps) {
   const order = { quoteCount, total };
-  const payNow = amountToPayNow(settings, order, choice.payFull);
+  const chosen = chosenAmount(settings, order, choice);
   const required = requiredDownpayment(total, settings.downpayment);
+  const amountProblem = payAmountProblem(chosen, settings, total);
+  // While the typed amount isn't valid, the QR and the totals show the minimum
+  const payNow = chosen === null ? null : amountProblem ? required : chosen;
   const refError = showProblems && payNow !== null ? checkGcashRef(choice.reference) : null;
   const receiptMissing = showProblems && payNow !== null && !choice.receipt && settings.receiptRequired;
 
@@ -96,8 +98,8 @@ function CustomerPayment({ settings, choice, total, quoteCount, showProblems, pr
               <fieldset className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <legend className="sr-only">How much will you pay now?</legend>
                 {[
-                  { full: false, label: "Pay the downpayment", amount: required },
-                  { full: true, label: "Pay in full", amount: total },
+                  { full: true, label: "Full payment", amount: formatPeso(total) },
+                  { full: false, label: "Downpayment / Partial payment", amount: `from ${formatPeso(required)}` },
                 ].map((o) => {
                   const selected = choice.payFull === o.full;
                   return (
@@ -110,11 +112,25 @@ function CustomerPayment({ settings, choice, total, quoteCount, showProblems, pr
                     >
                       <input type="radio" name="pay-amount" checked={selected} onChange={() => onChange({ payFull: o.full })} className="sr-only" />
                       <span className="font-medium">{o.label}</span>
-                      <span className="tabular font-semibold">{formatPeso(o.amount)}</span>
+                      <span className="tabular shrink-0 font-semibold">{o.amount}</span>
                     </label>
                   );
                 })}
               </fieldset>
+            )}
+            {required < total && !choice.payFull && (
+              <div className="w-56">
+                <Input
+                  size="md"
+                  label="Amount you will pay now (₱)"
+                  inputMode="decimal"
+                  placeholder={required.toFixed(2)}
+                  value={choice.amountText}
+                  onChange={(e) => onChange({ amountText: e.target.value })}
+                  hint={`At least ${formatPeso(required)}, up to ${formatPeso(total)}`}
+                  error={choice.amountText.trim() !== "" && amountProblem ? amountProblem : undefined}
+                />
+              </div>
             )}
             <div className="mt-1 flex flex-col gap-2 border-t border-border pt-2">
               <AmountRow label="Amount to pay through GCash" value={formatPeso(payNow)} strong />
@@ -155,9 +171,9 @@ function CustomerPayment({ settings, choice, total, quoteCount, showProblems, pr
 // What staff enter here is recorded as received when the order is created (supabase/017).
 function WalkInPayment({ settings, choice, total, quoteCount, showProblems, problem, onChange }: PaymentStepProps) {
   const order = { quoteCount, total };
-  const amount = walkInAmount(choice, order);
+  const amount = chosenAmount(settings, order, choice);
   const required = requiredDownpayment(total, settings.downpayment);
-  const amountProblem = showProblems ? walkInAmountProblem(amount, settings, total) : null;
+  const amountProblem = showProblems ? payAmountProblem(amount, settings, total) : null;
   const refError = choice.method === "gcash" && showProblems ? checkGcashRef(choice.reference) : null;
   const methods: { value: PaymentMethod; icon: typeof Banknote; text: string }[] = [
     { value: "cash", icon: Banknote, text: "Cash received at the counter." },
@@ -218,7 +234,7 @@ function WalkInPayment({ settings, choice, total, quoteCount, showProblems, prob
           onChange={(v) => onChange({ payFull: v === "full", amountText: v === "partial" && choice.amountText === "" ? String(required) : choice.amountText })}
           options={[
             { value: "full", label: "Full payment" },
-            { value: "partial", label: "Downpayment" },
+            { value: "partial", label: "Downpayment / Partial" },
           ]}
         />
         {!choice.payFull && (
