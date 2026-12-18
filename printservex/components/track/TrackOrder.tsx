@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { REF_PATTERN } from "@/lib/orders";
 import { useShop } from "@/components/ShopProvider";
+import type { PaymentSettings } from "@/lib/payments";
 import type { TrackResult } from "@/lib/track";
 import { OrderStatusView } from "./OrderStatusView";
 
@@ -15,6 +16,7 @@ type TrackOrderProps = {
   result: TrackResult | null;
   initialRef: string;
   initialCode: string;
+  paymentSettings: PaymentSettings; // to pay by GCash on the status page
 };
 
 /**
@@ -22,7 +24,7 @@ type TrackOrderProps = {
  * /track?ref=…&code=1953 → the server looks up the order and this shows C5 (or the form with an error)
  * Keeping the lookup in the URL means a refresh keeps the status page open.
  */
-export function TrackOrder({ result, initialRef, initialCode }: TrackOrderProps) {
+export function TrackOrder({ result, initialRef, initialCode, paymentSettings }: TrackOrderProps) {
   const shop = useShop();
   const router = useRouter();
   const [ref, setRef] = useState(initialRef);
@@ -31,7 +33,7 @@ export function TrackOrder({ result, initialRef, initialCode }: TrackOrderProps)
   // true while the server is looking up the order
   const [checking, startChecking] = useTransition();
 
-  if (result?.ok) return <OrderStatusView order={result.order} />;
+  if (result?.ok) return <OrderStatusView order={result.order} settings={paymentSettings} code={initialCode} />;
 
   const notFound = result?.ok === false && result.error !== "unavailable" && result.error !== "too_many";
   const tooMany = result?.ok === false && result.error === "too_many";

@@ -6,14 +6,16 @@ import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { formatPeso } from "@/lib/format";
 import { balanceDue, describeItem, estimatedTotal, isQuote, itemTotal, paidSoFar, PAYMENT_LABELS, type Order } from "@/lib/orders";
-import { METHOD_LABELS, PAYMENT_STATUS_LABELS } from "@/lib/payments";
+import { downpaymentText, METHOD_LABELS, PAYMENT_STATUS_LABELS, type PaymentSettings } from "@/lib/payments";
+import { canPayOnline, PayOnline } from "./PayOnline";
 import { useShop } from "@/components/ShopProvider";
 import { StatusTimeline } from "./StatusTimeline";
 
 const sectionTitle = "text-xs font-semibold uppercase tracking-[0.06em] text-slate";
 
 // C5: what the customer sees after a successful lookup
-export function OrderStatusView({ order }: { order: Order }) {
+// settings + code: to pay by GCash on this page (the code is the last 4 digits the customer typed)
+export function OrderStatusView({ order, settings, code }: { order: Order; settings: PaymentSettings; code: string }) {
   const shop = useShop();
   const estimate = estimatedTotal(order);
   const finalChanged = order.final && order.final.amount !== estimate;
@@ -114,12 +116,18 @@ export function OrderStatusView({ order }: { order: Order }) {
             </div>
             {order.paymentInfo.reference && <p className="text-xs text-slate">GCash reference {order.paymentInfo.reference}</p>}
             {order.paymentInfo.status === "pending_verification" && (
-              <p className="text-xs text-slate">Staff are checking your GCash payment. It shows as paid once they confirm it.</p>
+              <p className="text-xs text-slate">
+                Staff are checking your GCash payment of {formatPeso(order.paymentInfo.amount ?? 0)}. It counts once they confirm it.
+              </p>
             )}
-            {order.paymentInfo.status === "rejected" && (
+            {order.paymentInfo.rejectReason && order.paymentInfo.status !== "pending_verification" && (
               <p className="rounded-lg bg-cancelled-tint p-2 text-xs text-cancelled">
-                We couldn&apos;t confirm your GCash payment{order.paymentInfo.rejectReason ? ` (${order.paymentInfo.rejectReason})` : ""}. Please pay at
-                pickup, or call {shop.phone}.
+                We couldn&apos;t confirm your last GCash payment ({order.paymentInfo.rejectReason}). Please send it again below, or call {shop.phone}.
+              </p>
+            )}
+            {order.downpayment && order.items.some(isQuote) && !order.final && order.status === "pending" && (
+              <p className="text-xs text-slate">
+                Staff will set the final price after checking your order. Then pay the downpayment ({downpaymentText(order.downpayment)}) here by GCash.
               </p>
             )}
           </div>
@@ -135,7 +143,7 @@ export function OrderStatusView({ order }: { order: Order }) {
               <span>Balance</span>
               <span className="tabular">{formatPeso(balanceDue(order))}</span>
             </div>
-            {balanceDue(order) > 0 && <p className="text-xs text-slate">Pay the balance when you pick up your order.</p>}
+            {balanceDue(order) > 0 && <p className="text-xs text-slate">Pay the balance by GCash below, or at pickup.</p>}
           </div>
         )}
 
@@ -149,6 +157,8 @@ export function OrderStatusView({ order }: { order: Order }) {
           </div>
         )}
       </Card>
+
+      {canPayOnline(order, settings) && <PayOnline order={order} settings={settings} code={code} />}
     </div>
   );
 }

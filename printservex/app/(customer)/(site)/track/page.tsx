@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { TrackOrder } from "@/components/track/TrackOrder";
+import { getPaymentSettings } from "@/lib/shop-data";
 import { trackOrder } from "@/lib/track";
 
 export const metadata: Metadata = {
@@ -16,12 +17,12 @@ export default async function TrackPage({ searchParams }: TrackPageProps) {
   const { ref, code } = await searchParams;
   const refText = typeof ref === "string" ? ref : "";
   const codeText = typeof code === "string" ? code : "";
-  const result = refText && codeText ? await trackOrder(refText, codeText) : null;
+  const [result, paymentSettings] = await Promise.all([refText && codeText ? trackOrder(refText, codeText) : null, getPaymentSettings()]);
 
   return (
     <div className="mx-auto w-full max-w-[560px] px-4 py-8 sm:py-12">
       {/* key: start the form fresh for each new search */}
-      <TrackOrder key={`${refText}|${codeText}`} result={result} initialRef={refText} initialCode={codeText} />
+      <TrackOrder key={`${refText}|${codeText}`} result={result} initialRef={refText} initialCode={codeText} paymentSettings={paymentSettings} />
     </div>
   );
 }

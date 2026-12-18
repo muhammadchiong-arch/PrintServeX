@@ -15,22 +15,19 @@ import {
   type PrepareUploadsResult,
 } from "@/lib/order-input";
 import type { Order, OrderItem } from "@/lib/orders";
-import { checkGcashRef, checkReceipt, gcashUnavailable } from "@/lib/payments";
+import { amountToPayNow, checkGcashRef, checkReceipt, GCASH_OFF, gcashReady, gcashUnavailable } from "@/lib/payments";
 import { photoSizeText, priceLine } from "@/lib/price";
 import { getPricingData, toPrices } from "@/lib/pricing-data";
 import { checkLineDetails } from "@/lib/services";
 import { getPaymentSettings } from "@/lib/shop-data";
 import { getCurrentStaff } from "@/lib/staff-session";
+import { firstBytes, RECEIPT_PREFIX, safeName } from "@/lib/storage-check";
 import { UPLOAD_RULES } from "@/lib/shop";
 import { ORDER_FILES_BUCKET, supabaseAdmin } from "@/lib/supabase-admin";
 
 const TRY_AGAIN = "We couldn't save your order. Please try again, or call the shop.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-// "Thesis Ch.1 (final).pdf" → "Thesis-Ch.1-final-.pdf" (Storage only accepts simple names)
-const safeName = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, "-").slice(-100);
-// The GCash receipt's file name in the order folder ("<batch>/receipt-gcash.png")
-const RECEIPT_PREFIX = "receipt-";
 
 /**
  * Step 1 of submitting: checks the files and gives the browser one-time upload links.
@@ -79,24 +76,6 @@ export async function prepareUploads(raw: unknown, rawReceipt: unknown = null): 
  *   services without a price are saved as "to be confirmed" (line_total null)
  * - the reference number comes from the database (numbered per day)
  */
-// The first 1024 bytes of an uploaded file (to check its real type), or null if it can't be read.
-// Only those bytes are downloaded, with a short-lived link made by the server.
-async function firstBytes(path: string): Promise<Uint8Array | null> {
-  const { data, error } = await supabaseAdmin.storage.from(ORDER_FILES_BUCKET).createSignedUrl(path, 60);
-  if (error || !data) {
-    console.error("placeOrder: signed link for type check failed", error?.message);
-    return null;
-  }
-  try {
-    const res = await fetch(data.signedUrl, { headers: { Range: "bytes=0-1023" }, cache: "no-store" });
-    if (!res.ok) return null;
-    return new Uint8Array(await res.arrayBuffer()).slice(0, 1024);
-  } catch (e) {
-    console.error("placeOrder: reading the file start failed", e);
-    return null;
-  }
-}
-
 export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
   const input = parsePlaceOrderInput(raw);
   const withFiles = input?.items.filter((i) => i.path !== null) ?? [];
@@ -259,19 +238,28 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
   };
 
   // ---------- Payment (Step 4) ----------
-  // Only the method, the reference and the receipt come from the browser. The status is always set
-  // by the database ("unpaid", or "pending verification" for GCash); the amount is the server's total.
+  // Only the method, the reference, the receipt and "pay in full" come from the browser. The amount is
+  // worked out HERE from the server's total and the shop's downpayment rule; the database sets the status
+  // and checks the rules again (supabase/016_gcash_downpayment.sql).
+  // Business rule: online customers pay by GCash only. Staff can take cash for a walk-in.
   const settings = await getPaymentSettings();
-  const method = input.payment?.method ?? "cash"; // forms from before the Payment step: pay at pickup
-  if (method === "cash" && input.payment && !settings.cashEnabled && !staff) {
-    return { ok: false, error: "Cash on Pickup isn't available. Go back to Payment and choose GCash." };
-  }
+  if (!input.payment) return { ok: false, error: "Go back to Payment and check how you'll pay." };
+  const method = input.payment.method;
+  const quotes = rows.filter((r) => r.line_total === null).length;
   let reference: string | null = null;
-  if (method === "gcash") {
-    const quotes = rows.filter((r) => r.line_total === null).length;
+  let amount: number | null = null;
+  if (!staff) {
+    if (method !== "gcash") return { ok: false, error: "Online orders are paid by GCash. Go back to Payment." };
+    if (!gcashReady(settings)) return { ok: false, error: GCASH_OFF };
+    amount = amountToPayNow(settings, { quoteCount: quotes, total }, input.payment.payFull);
+  } else if (method === "gcash") {
     const unavailable = gcashUnavailable(settings, quotes, total);
     if (unavailable) return { ok: false, error: unavailable };
-    reference = input.payment?.reference ?? "";
+    amount = total;
+  }
+  const paysNow = amount !== null;
+  if (paysNow) {
+    reference = input.payment.reference ?? "";
     const refProblem = checkGcashRef(reference);
     if (refProblem) return { ok: false, error: refProblem };
     // The customer paid the amount they saw. If prices changed meanwhile, nothing is saved.
@@ -279,7 +267,7 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
       return { ok: false, error: `Prices changed while you were ordering. The total is now ${formatPeso(total)}. Go back to Payment to check it before you pay.` };
     }
     if (receiptPath !== null) {
-      const name = input.payment?.receiptName ?? "";
+      const name = input.payment.receiptName ?? "";
       const bytes = storedSizes.get(receiptPath) ?? 0;
       if (!bytes || !receiptPath.startsWith(`${input.batch}/${RECEIPT_PREFIX}`)) {
         return { ok: false, error: "Your receipt didn't finish uploading. Please try again." };
@@ -292,6 +280,8 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
     } else if (settings.receiptRequired && !staff) {
       return { ok: false, error: "Upload a screenshot of your GCash receipt." };
     }
+  } else if (input.payment.reference || receiptPath !== null) {
+    return { ok: false, error: "Some prices are confirmed by staff first. You pay on the tracking page after that." };
   }
 
   const { data: ref, error } = await supabaseAdmin.rpc("create_order", {
@@ -305,8 +295,9 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
     p_actor_label: staff?.name ?? "Online order",
     p_checkout_id: input.checkoutId,
     p_payment_method: method,
-    p_gcash_reference: reference,
-    p_receipt_path: method === "gcash" ? receiptPath : null,
+    p_gcash_reference: paysNow ? reference : null,
+    p_receipt_path: paysNow ? receiptPath : null,
+    p_payment_amount: amount,
   });
   if (error || typeof ref !== "string") {
     console.error("placeOrder: create_order failed", error);
@@ -329,10 +320,10 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
     history: [staff ? { status: "pending", at: now, by: staff.name, note: "Walk-in" } : { status: "pending", at: now, by: "Online order" }],
     paymentInfo: {
       method,
-      status: method === "gcash" ? "pending_verification" : "unpaid",
-      amount: method === "gcash" ? total : null,
+      status: paysNow ? "pending_verification" : "unpaid",
+      amount,
       reference: reference ?? undefined,
-      hasReceipt: method === "gcash" && receiptPath !== null,
+      hasReceipt: paysNow && receiptPath !== null,
     },
   };
   return { ok: true, order };

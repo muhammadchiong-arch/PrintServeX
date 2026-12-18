@@ -7,13 +7,15 @@ import { useShop } from "@/components/ShopProvider";
 import { Button } from "@/components/ui/Button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Input } from "@/components/ui/Input";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/ui/Toast";
 import { formatDateTime } from "@/lib/format";
 import { prepareQrUpload, savePaymentSettings, saveShop } from "@/lib/admin-actions";
 import { contentTypeFor } from "@/lib/files";
-import type { PaymentSettings } from "@/lib/payments";
+import { requiredDownpayment, type PaymentSettings } from "@/lib/payments";
+import { formatPeso } from "@/lib/format";
 import { SHOP_PUBLIC_BUCKET, UPLOAD_RULES, type Shop } from "@/lib/shop";
 import { supabase } from "@/lib/supabase";
 import type { StaffData } from "@/lib/staff-data";
@@ -83,6 +85,15 @@ function PaymentSetup({ initial }: { initial: PaymentSettings }) {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const set = (patch: Partial<PaymentSettings>) => setF((old) => ({ ...old, ...patch }));
+  // The downpayment box keeps its own text while typing ("" or "12." are fine until Save)
+  const [dpText, setDpText] = useState(String(initial.downpayment.value));
+  const dpValue = Number(dpText);
+  const dpProblem =
+    dpText.trim() === "" || !Number.isFinite(dpValue) || dpValue <= 0
+      ? "Enter a number more than 0."
+      : f.downpayment.type === "percent" && dpValue > 100
+        ? "A percentage can't be more than 100."
+        : null;
 
   // The picture goes straight to Storage with a one-time link; it's used once you press Save
   const uploadQr = async (file: File) => {
@@ -109,14 +120,15 @@ function PaymentSetup({ initial }: { initial: PaymentSettings }) {
       onSubmit={async (e) => {
         e.preventDefault();
         if (saving || uploading) return;
+        if (dpProblem) return toast({ kind: "error", message: `Downpayment: ${dpProblem}` });
         setSaving(true);
         const result = await savePaymentSettings({
-          cashEnabled: f.cashEnabled,
           gcashEnabled: f.gcashEnabled,
           qrPath: f.qrPath,
           accountName: f.accountName,
           instructions: f.instructions,
           receiptRequired: f.receiptRequired,
+          downpayment: { type: f.downpayment.type, value: dpValue },
         }).catch(() => null);
         setSaving(false);
         if (!result?.ok) {
@@ -127,12 +139,41 @@ function PaymentSetup({ initial }: { initial: PaymentSettings }) {
         router.refresh();
       }}
     >
-      <Checkbox checked={f.cashEnabled} onChange={(v) => set({ cashEnabled: v })}>
-        <b>Cash on Pickup</b> · customers pay at the counter when they collect the order
-      </Checkbox>
       <Checkbox checked={f.gcashEnabled} onChange={(v) => set({ gcashEnabled: v })}>
-        <b>GCash</b> · customers scan the shop&apos;s QR code, then staff confirm the payment in the GCash app
+        <b>Take online orders with GCash</b> · customers scan the shop&apos;s QR code, then staff confirm the payment in the GCash app.
+        GCash is the only way to pay online; when this is off, customers can&apos;t place online orders.
       </Checkbox>
+
+      <fieldset className="flex flex-col gap-3 rounded-xl border border-border p-4">
+        <legend className="px-1 text-sm font-semibold">Required downpayment for online orders</legend>
+        <div className="flex flex-wrap items-end gap-4">
+          <SegmentedControl
+            label="Type"
+            options={[
+              { value: "percent", label: "Percentage" },
+              { value: "fixed", label: "Fixed amount" },
+            ]}
+            value={f.downpayment.type}
+            onChange={(type) => set({ downpayment: { ...f.downpayment, type } })}
+          />
+          <div className="w-44">
+            <Input
+              size="md"
+              label={f.downpayment.type === "percent" ? "Percent of the total" : "Amount (₱)"}
+              inputMode="decimal"
+              value={dpText}
+              onChange={(e) => setDpText(e.target.value)}
+              error={dpProblem ?? undefined}
+            />
+          </div>
+        </div>
+        <p className="text-xs text-slate">
+          {dpProblem
+            ? "Customers must pay at least this by GCash before staff start printing."
+            : `Example: a ₱1,000.00 order needs ${formatPeso(requiredDownpayment(1000, { type: f.downpayment.type, value: dpValue }))} now. The customer can also pay the whole total. ` +
+              "A fixed amount is never more than the order total. Changes apply to new orders only."}
+        </p>
+      </fieldset>
 
       <div className="grid grid-cols-[224px_minmax(0,1fr)] gap-6">
         <div className="flex flex-col gap-2">
@@ -187,8 +228,8 @@ function PaymentSetup({ initial }: { initial: PaymentSettings }) {
 
       <p className="flex items-start gap-2 text-sm text-slate">
         <Info size={16} aria-hidden className="mt-0.5 shrink-0" />
-        GCash orders show as &quot;Pending verification&quot; until staff confirm them. Orders with a price to be confirmed can only be paid at
-        pickup.
+        GCash payments show as &quot;Awaiting verification&quot; until staff confirm them. Orders with a price confirmed by staff are placed without
+        paying; the customer pays the downpayment on the tracking page after you set the final price. Staff can still record cash at the counter.
       </p>
       <div>
         <Button type="submit" size="md" disabled={saving || uploading}>

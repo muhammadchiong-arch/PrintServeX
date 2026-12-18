@@ -8,7 +8,7 @@ import type { Checkout } from "@/lib/customer-orders";
 import { checkFile, isImage, readPageCount } from "@/lib/files";
 import { formatPeso } from "@/lib/format";
 import { EMPTY_DETAILS, validateDetails, type CustomerDetails, type DetailsErrors } from "@/lib/order-details";
-import { EMPTY_PAYMENT, paymentProblem, type PaymentChoice, type PaymentSettings } from "@/lib/payments";
+import { amountToPayNow, CUSTOMER_PAYMENT, EMPTY_PAYMENT, paymentProblem, type PaymentChoice, type PaymentSettings } from "@/lib/payments";
 import { priceOrder, type Prices, type PrintOptions } from "@/lib/price";
 import { defaultDetails, multiFile, type LineDetails, type Service } from "@/lib/services";
 import { UPLOAD_RULES } from "@/lib/shop";
@@ -57,7 +57,7 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
   const [lines, setLines] = useState<OrderLine[]>([]);
   const [fileErrors, setFileErrors] = useState<Record<string, string[]>>({});
   const [triedFiles, setTriedFiles] = useState(false); // show what's missing after "Continue to payment"
-  const [payment, setPayment] = useState<PaymentChoice>(EMPTY_PAYMENT);
+  const [payment, setPayment] = useState<PaymentChoice>(variant === "staff" ? EMPTY_PAYMENT : CUSTOMER_PAYMENT); // customers: GCash only
   const [triedPayment, setTriedPayment] = useState(false);
   // The total the customer agreed to pay by GCash (set by "Continue to review"). If the order
   // changes afterwards, they must look at the Payment step again before submitting.
@@ -223,7 +223,7 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
     setPayment((p) => {
       const next = { ...p, ...patch };
       // Cash needs no GCash details: forget them so they are never sent by mistake
-      return next.method === "cash" ? { method: "cash", reference: "", receipt: null } : next;
+      return next.method === "cash" ? { ...EMPTY_PAYMENT, method: "cash" } : next;
     });
 
   // Business rule: a step can only be shown once the steps before it are complete
@@ -262,7 +262,10 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
 
   const submit = async () => {
     setSubmitting(true); // stops a double tap from sending the order twice
-    const error = await onSubmit({ details, lines, catalog, checkout: { id: checkoutId, payment, expectedTotal: totals.total } });
+    // A price confirmed by staff: nothing is paid now, so no GCash details are sent
+    const paysLater = !isStaff && amountToPayNow(paymentSettings, { quoteCount: totals.quoteCount, total: totals.total }, payment.payFull) === null;
+    const sent = paysLater ? { ...payment, reference: "", receipt: null } : payment;
+    const error = await onSubmit({ details, lines, catalog, checkout: { id: checkoutId, payment: sent, expectedTotal: totals.total } });
     if (error) {
       // Nothing was saved: let the customer try again
       setSubmitting(false);
@@ -335,7 +338,10 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
         />
       )}
       {step === 4 && (
-        <ReviewStep details={details} chosen={chosen} lines={lines} totals={totals} catalog={catalog} prices={prices} payment={payment} onEdit={goTo} />
+        <ReviewStep details={details} chosen={chosen} lines={lines} totals={totals} catalog={catalog} prices={prices} payment={payment}
+          payNow={payment.method !== "gcash" ? null : isStaff ? totals.total : amountToPayNow(paymentSettings, { quoteCount: totals.quoteCount, total: totals.total }, payment.payFull)}
+          onEdit={goTo}
+        />
       )}
     </>
   );

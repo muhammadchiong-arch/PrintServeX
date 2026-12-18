@@ -105,7 +105,7 @@ export async function saveShop(shop: Shop): Promise<ActionResult> {
   });
 }
 
-// ---------- Settings → Payment (supabase/014_payments.sql) ----------
+// ---------- Settings → Payment (supabase/014_payments.sql, 016_gcash_downpayment.sql) ----------
 
 const QR_PATH = /^gcash-qr-[0-9a-f-]{36}\.(png|jpg)$/;
 const QR_MAX_MB = 2;
@@ -144,8 +144,12 @@ export async function savePaymentSettings(s: PaymentSettingsInput): Promise<Acti
   const me = await getCurrentStaff();
   if (!me) return SIGNED_OUT;
   if (me.role !== "Admin") return NOT_ADMIN;
-  const bools = [s?.cashEnabled, s?.gcashEnabled, s?.receiptRequired];
+  const bools = [s?.gcashEnabled, s?.receiptRequired];
   if (!s || bools.some((b) => typeof b !== "boolean") || typeof s.accountName !== "string" || typeof s.instructions !== "string") return FAILED;
+  const dp = s.downpayment;
+  if (!dp || (dp.type !== "percent" && dp.type !== "fixed") || typeof dp.value !== "number" || !Number.isFinite(dp.value)) return FAILED;
+  if (dp.value <= 0) return { ok: false, error: "Enter a downpayment more than 0." };
+  if (dp.type === "percent" && dp.value > 100) return { ok: false, error: "The downpayment can't be more than 100%." };
   if (s.qrPath !== null && (typeof s.qrPath !== "string" || !QR_PATH.test(s.qrPath))) return FAILED;
 
   const { data: current } = await supabaseAdmin.from("shop_settings").select("gcash_qr_path").eq("id", 1).maybeSingle();
@@ -156,12 +160,13 @@ export async function savePaymentSettings(s: PaymentSettingsInput): Promise<Acti
   }
 
   const result = await adminRpc("admin_save_payment_settings", {
-    p_cash: s.cashEnabled,
     p_gcash: s.gcashEnabled,
     p_qr_path: s.qrPath,
     p_account_name: s.accountName.slice(0, 80),
     p_instructions: s.instructions.slice(0, 500),
     p_receipt_required: s.receiptRequired,
+    p_downpayment_type: dp.type,
+    p_downpayment_value: Math.round(dp.value * 100) / 100,
   });
   // The old QR picture isn't used any more
   if (result.ok && oldPath && oldPath !== s.qrPath) await supabaseAdmin.storage.from(SHOP_PUBLIC_BUCKET).remove([oldPath]);

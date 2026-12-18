@@ -112,13 +112,18 @@ export function Confirmation() {
             <span className="flex items-center gap-1.5 font-semibold text-navy">
               <Store size={18} aria-hidden />
               Estimated total {formatPeso(amountDue(order))} ·{" "}
-              {order.paymentInfo?.method === "gcash" ? "GCash, pending verification" : "pay at pickup"}
+              {order.paymentInfo?.status === "pending_verification"
+                ? `${formatPeso(order.paymentInfo.amount ?? 0)} GCash awaiting verification`
+                : "pay by GCash after staff confirm the price"}
             </span>
           )}
-          {order?.paymentInfo?.method === "gcash" && (
+          {order?.paymentInfo?.status === "pending_verification" ? (
             <span>
-              Staff check your GCash payment (reference {order.paymentInfo.reference}). It shows as paid on the tracking page once they confirm it.
+              Staff check your GCash payment (reference {order.paymentInfo.reference}). It counts once they confirm it. Pay the rest on the tracking
+              page or at pickup.
             </span>
+          ) : (
+            order && <span>When staff set the final price, open the tracking page to see the downpayment and pay it by GCash.</span>
           )}
           <span>
             {shop.address}, {shop.area} · {shop.hours}

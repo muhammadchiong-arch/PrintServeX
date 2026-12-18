@@ -5,7 +5,7 @@
 // can show it right away. Tracking (/track) reads the order from the database on the server.
 
 import type { Catalog, OrderLine } from "@/components/order/types";
-import { contentTypeFor } from "@/lib/files";
+import { contentTypeFor, ORDER_FILES_BUCKET } from "@/lib/files";
 import { prepareUploads, placeOrder } from "@/lib/order-actions";
 import type { CustomerDetails } from "@/lib/order-details";
 import type { Order } from "@/lib/orders";
@@ -13,7 +13,6 @@ import type { PaymentChoice } from "@/lib/payments";
 import { supabase } from "@/lib/supabase";
 
 const KEY = "psx-orders";
-const BUCKET = "order-files";
 
 function readSaved(): Order[] {
   try {
@@ -59,7 +58,7 @@ export async function submitOrder(
       batch = prepared.batch;
       if (receipt && prepared.receipt) {
         const { error } = await supabase.storage
-          .from(BUCKET)
+          .from(ORDER_FILES_BUCKET)
           .uploadToSignedUrl(prepared.receipt.path, prepared.receipt.token, receipt, { contentType: contentTypeFor(receipt.name) });
         if (error) return { ok: false, error: "Your receipt couldn't be uploaded. Check your connection and try again." };
         receiptPath = prepared.receipt.path;
@@ -69,7 +68,7 @@ export async function submitOrder(
         const ticket = prepared.uploads[i];
         if (!ticket) return { ok: false, error: "Upload failed. Please try again." };
         const { error } = await supabase.storage
-          .from(BUCKET)
+          .from(ORDER_FILES_BUCKET)
           .uploadToSignedUrl(ticket.path, ticket.token, l.file, { contentType: contentTypeFor(l.file.name) });
         if (error) return { ok: false, error: `${l.file.name} couldn't be uploaded. Check your connection and try again.` };
         paths.set(l.id, ticket.path);
@@ -92,10 +91,11 @@ export async function submitOrder(
       }),
       walkIn: opts.walkIn === true,
       checkoutId: checkout.id,
-      // Only the method, reference and receipt: the server sets the status and the amount
+      // Only the method, reference, receipt and "pay in full": the server sets the status and works out the amount
       payment: {
         method: checkout.payment.method,
         reference: gcash ? checkout.payment.reference : null,
+        payFull: checkout.payment.payFull,
         receiptPath,
         receiptName: receipt?.name ?? null,
       },

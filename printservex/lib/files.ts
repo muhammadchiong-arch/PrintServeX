@@ -145,3 +145,6 @@ export async function readPageCount(file: File, onProgress: (percent: number) =>
   onProgress(100);
   return null;
 }
+
+// The private bucket for customer files and GCash screenshots (supabase/003_orders.sql)
+export const ORDER_FILES_BUCKET = "order-files";
