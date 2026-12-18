@@ -11,13 +11,15 @@ import {
   downpaymentText,
   GCASH_OFF,
   gcashReady,
-  gcashUnavailable,
-  METHOD_LABELS,
   PAYMENT_STATUS_LABELS,
   requiredDownpayment,
+  walkInAmount,
+  walkInAmountProblem,
   type PaymentChoice,
   type PaymentSettings,
 } from "@/lib/payments";
+import { Input } from "@/components/ui/Input";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { AmountRow, GcashProofFields, GcashQrPanel } from "./GcashParts";
 
 type PaymentStepProps = {
@@ -116,7 +118,7 @@ function CustomerPayment({ settings, choice, total, quoteCount, showProblems, pr
             )}
             <div className="mt-1 flex flex-col gap-2 border-t border-border pt-2">
               <AmountRow label="Amount to pay through GCash" value={formatPeso(payNow)} strong />
-              <AmountRow label="Remaining balance" hint="Pay it on the tracking page or at pickup" value={formatPeso(Math.max(0, total - payNow))} />
+              <AmountRow label="Remaining balance" hint="Pay it by GCash on the tracking page" value={formatPeso(Math.max(0, total - payNow))} />
             </div>
           </div>
 
@@ -149,62 +151,107 @@ function CustomerPayment({ settings, choice, total, quoteCount, showProblems, pr
   );
 }
 
-// Staff at the counter: cash, or GCash shown on the customer's phone (the whole total)
+// Staff at the counter (walk-in): cash or GCash, full payment or at least the required downpayment.
+// What staff enter here is recorded as received when the order is created (supabase/017).
 function WalkInPayment({ settings, choice, total, quoteCount, showProblems, problem, onChange }: PaymentStepProps) {
-  const gcashOff = gcashUnavailable(settings, quoteCount, total);
+  const order = { quoteCount, total };
+  const amount = walkInAmount(choice, order);
+  const required = requiredDownpayment(total, settings.downpayment);
+  const amountProblem = showProblems ? walkInAmountProblem(amount, settings, total) : null;
   const refError = choice.method === "gcash" && showProblems ? checkGcashRef(choice.reference) : null;
-  const methods: { value: PaymentMethod; icon: typeof Banknote; text: string; off: string | null }[] = [
-    { value: "cash", icon: Banknote, text: "The customer pays cash at the counter (now or at pickup).", off: null },
-    { value: "gcash", icon: Smartphone, text: "The customer pays the shop's GCash QR now.", off: gcashOff },
+  const methods: { value: PaymentMethod; icon: typeof Banknote; text: string }[] = [
+    { value: "cash", icon: Banknote, text: "Cash received at the counter." },
+    { value: "gcash", icon: Smartphone, text: "Paid to the shop's GCash; check it on the customer's phone." },
   ];
+  const valid = amount !== null && Number.isFinite(amount) && amount > 0;
+  const remaining = valid ? Math.max(0, Math.round((total - amount) * 100) / 100) : total;
+
+  if (amount === null) {
+    return (
+      <div className="flex flex-col gap-3 lg:gap-4">
+        <Card padding="sm" className="flex flex-col gap-2 text-sm lg:p-6">
+          <SectionTitle>Payment</SectionTitle>
+          <AmountRow label="Order total" value={`${formatPeso(total)} + items to confirm`} strong />
+          <p>
+            Some prices are confirmed by staff, so no payment is taken now. Set the final price on the order page, then record the downpayment (
+            {downpaymentText(settings.downpayment)}) before printing.
+          </p>
+          <AmountRow label="Payment status" value={PAYMENT_STATUS_LABELS.unpaid} />
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3 lg:gap-4">
-      <Card padding="sm" className="flex flex-col gap-2 text-sm lg:p-6">
-        <AmountRow label="Reference number" value="Given after you create the order" />
-        <AmountRow label="Order total" value={formatPeso(total)} strong />
-        {quoteCount > 0 && <p className="text-xs font-medium text-slate">Some prices are confirmed by staff, so the total may change.</p>}
-      </Card>
-
       <fieldset>
         <legend className="mb-2 text-sm font-medium">Payment method</legend>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:gap-3">
           {methods.map((m) => {
             const selected = choice.method === m.value;
-            const disabled = m.off !== null;
             return (
               <label
                 key={m.value}
                 className={cn(
-                  "relative flex min-h-[96px] flex-col gap-2 rounded-xl border bg-surface p-3 transition-[border-color,background-color,box-shadow] duration-150 ease-snap has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-blue lg:p-4",
-                  disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
-                  selected ? "border-blue bg-blue-tint shadow-[inset_0_0_0_1px_var(--blue)]" : "border-border",
-                  !selected && !disabled && "hover:border-[#b9c6da]",
+                  "relative flex min-h-[88px] cursor-pointer flex-col gap-2 rounded-xl border bg-surface p-3 transition-[border-color,background-color,box-shadow] duration-150 ease-snap has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-blue lg:p-4",
+                  selected ? "border-blue bg-blue-tint shadow-[inset_0_0_0_1px_var(--blue)]" : "border-border hover:border-[#b9c6da]",
                   showProblems && !choice.method && "border-cancelled",
                 )}
               >
-                <input type="radio" name="payment-method" value={m.value} checked={selected} disabled={disabled} onChange={() => onChange({ method: m.value })} className="sr-only" />
+                <input type="radio" name="payment-method" value={m.value} checked={selected} onChange={() => onChange({ method: m.value })} className="sr-only" />
                 <span className={cn("flex size-9 items-center justify-center rounded-lg", selected ? "bg-blue text-white" : "bg-processing-tint text-blue")}>
                   <m.icon size={18} aria-hidden />
                 </span>
-                <span className="text-sm font-semibold leading-tight">{METHOD_LABELS[m.value]}</span>
-                <span className="text-xs leading-snug text-slate">{m.off ?? m.text}</span>
+                <span className="text-sm font-semibold leading-tight">{m.value === "cash" ? "Cash" : "GCash"}</span>
+                <span className="text-xs leading-snug text-slate">{m.text}</span>
               </label>
             );
           })}
         </div>
       </fieldset>
 
-      {choice.method === "gcash" && !gcashOff && (
+      <Card padding="sm" className="flex flex-col gap-3 text-sm lg:p-6">
+        <SectionTitle>Payment arrangement</SectionTitle>
+        <SegmentedControl
+          label="Arrangement"
+          value={choice.payFull ? "full" : "partial"}
+          onChange={(v) => onChange({ payFull: v === "full", amountText: v === "partial" && choice.amountText === "" ? String(required) : choice.amountText })}
+          options={[
+            { value: "full", label: "Full payment" },
+            { value: "partial", label: "Downpayment" },
+          ]}
+        />
+        {!choice.payFull && (
+          <div className="w-48">
+            <Input
+              size="md"
+              label="Amount received now (₱)"
+              inputMode="decimal"
+              value={choice.amountText}
+              onChange={(e) => onChange({ amountText: e.target.value })}
+              error={amountProblem ?? undefined}
+            />
+          </div>
+        )}
+        <div className="flex flex-col gap-2 border-t border-border pt-2">
+          <AmountRow label="Order total" value={formatPeso(total)} />
+          <AmountRow label="Required minimum downpayment" hint={downpaymentText(settings.downpayment)} value={formatPeso(required)} />
+          <AmountRow label="Initial amount received" value={valid ? formatPeso(amount) : "—"} strong />
+          <AmountRow label="Remaining balance" value={formatPeso(remaining)} />
+          <AmountRow label="Payment method" value={choice.method ? (choice.method === "cash" ? "Cash" : "GCash") : "—"} />
+          <AmountRow label="Payment status" value={valid && remaining === 0 ? PAYMENT_STATUS_LABELS.paid : PAYMENT_STATUS_LABELS.partial} />
+        </div>
+      </Card>
+
+      {choice.method === "gcash" && (
         <Card padding="sm" className="flex flex-col gap-4 text-sm lg:p-6">
           <SectionTitle>GCash</SectionTitle>
-          <AmountRow label="Amount to pay" value={formatPeso(total)} strong />
-          <GcashQrPanel settings={settings} amount={total} payer="the customer's" />
+          {gcashReady(settings) && valid && <GcashQrPanel settings={settings} amount={amount} payer="the customer's" />}
           <GcashProofFields reference={choice.reference} receipt={choice.receipt} receiptRequired={false} referenceError={refError} receiptMissing={false} onChange={onChange} />
         </Card>
       )}
 
-      {showProblems && problem && !refError && <Problem text={problem} />}
+      {showProblems && problem && !refError && !amountProblem && <Problem text={problem} />}
     </div>
   );
 }

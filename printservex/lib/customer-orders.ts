@@ -96,6 +96,8 @@ export async function submitOrder(
         method: checkout.payment.method,
         reference: gcash ? checkout.payment.reference : null,
         payFull: checkout.payment.payFull,
+        // Walk-in downpayment typed by staff (the server checks it against the order total and the rule)
+        amount: opts.walkIn && !checkout.payment.payFull && checkout.payment.amountText.trim() !== "" ? Number(checkout.payment.amountText) : null,
         receiptPath,
         receiptName: receipt?.name ?? null,
       },

@@ -119,8 +119,8 @@ export function Confirmation() {
           )}
           {order?.paymentInfo?.status === "pending_verification" ? (
             <span>
-              Staff check your GCash payment (reference {order.paymentInfo.reference}). It counts once they confirm it. Pay the rest on the tracking
-              page or at pickup.
+              Staff check your GCash payment (reference {order.paymentInfo.reference}). It counts once they confirm it. Pay the rest by GCash on the
+              tracking page.
             </span>
           ) : (
             order && <span>When staff set the final price, open the tracking page to see the downpayment and pay it by GCash.</span>

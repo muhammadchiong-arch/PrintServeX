@@ -10,13 +10,14 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/cn";
-import { extensionOf, isImage } from "@/lib/files";
+import { contentTypeFor, extensionOf, isImage, ORDER_FILES_BUCKET } from "@/lib/files";
 import { formatDate, formatDateTime, formatPeso, formatPhone, formatTime } from "@/lib/format";
 import { materialNeeds, type MaterialNeed } from "@/lib/inventory-needs";
-import { amountDue, balanceDue, downpaymentMissing, requiredDownpaymentOf, paymentStatusOf, DESIGN_LABELS, paidSoFar, canCancel, estimatedTotal, isQuote, itemAddOns, itemPrinting, itemTotal, laminationLabel, laminationLine, NEXT_STATUS, PAYMENT_LABELS, quoteCount, type Order, type OrderItem } from "@/lib/orders";
+import { amountDue, balanceDue, downpaymentMissing, isGcashOnly, requiredDownpaymentOf, paymentStatusOf, DESIGN_LABELS, paidSoFar, canCancel, estimatedTotal, isQuote, itemAddOns, itemPrinting, itemTotal, laminationLabel, laminationLine, NEXT_STATUS, PAYMENT_LABELS, quoteCount, type Order, type OrderItem } from "@/lib/orders";
 import { areaSqFt, BACKGROUND_LABELS, sizeText } from "@/lib/services";
-import { downpaymentText, METHOD_LABELS, PAYMENT_STATUS_LABELS } from "@/lib/payments";
-import { getFileLink, getReceiptLink } from "@/lib/staff-actions";
+import { downpaymentText, METHOD_LABELS, PAYMENT_STATUS_LABELS, receiptNo } from "@/lib/payments";
+import { getFileLink, getReceiptLink, prepareStaffReceipt } from "@/lib/staff-actions";
+import { supabase } from "@/lib/supabase";
 import { STATUS_LABELS, type OrderStatus } from "@/lib/status";
 import { BackLink, CardLabel } from "../parts";
 import { useStaff } from "../StaffStore";
@@ -240,13 +241,14 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
         orderRef={order.ref}
         total={amountDue(order)}
         paid={paidBefore}
+        gcashOnly={isGcashOnly(order)}
         onClose={() => setPayOpen(false)}
-        onConfirm={async (method) => {
+        onConfirm={async (method, reference) => {
           setPayOpen(false);
           setBusy(true);
           // The server works out the balance from the order and its payments
           const balance = Math.max(0, Math.round((amountDue(order) - paidBefore) * 100) / 100);
-          if (await staff.completeOrder(order.ref, method)) {
+          if (await staff.completeOrder(order.ref, method, reference)) {
             toast({
               message:
                 balance === 0
@@ -333,7 +335,10 @@ function PaymentsCard({ order }: { order: Order }) {
   const status = paymentStatusOf(order);
   // A balance needs a known total, and a waiting online payment must be checked first
   const priceUnknown = quoteCount(order) > 0 && !order.final;
-  const canRecord = !["completed", "cancelled"].includes(order.status) && balance > 0 && status !== "pending_verification" && !priceUnknown;
+  const open_ = !["completed", "cancelled"].includes(order.status) && balance > 0 && status !== "pending_verification" && !priceUnknown;
+  // Business rule (017): online orders are paid by GCash on the tracking page; only an admin may record one here
+  const gcashOnly = isGcashOnly(order);
+  const canRecord = open_ && (!gcashOnly || staff.isAdmin);
 
   return (
     <section className={cn(card, "gap-2")}>
@@ -384,7 +389,18 @@ function PaymentsCard({ order }: { order: Order }) {
                   {p.note && ` · ${p.note}`}
                 </span>
               </div>
-              {p.hasReceipt && <ReceiptButton orderRef={order.ref} paymentId={p.id} compact />}
+              <div className="flex shrink-0 items-start">
+                {p.hasReceipt && <ReceiptButton orderRef={order.ref} paymentId={p.id} compact />}
+                <Link
+                  href={`/staff/print/receipt/${order.ref}?payment=${p.id}`}
+                  target="_blank"
+                  aria-label={`Print receipt ${receiptNo(p.id)}`}
+                  title={`Receipt ${receiptNo(p.id)}`}
+                  className={buttonClasses("ghost", "md")}
+                >
+                  <Printer size={16} aria-hidden />
+                </Link>
+              </div>
             </li>
           ))}
         </ol>
@@ -401,23 +417,49 @@ function PaymentsCard({ order }: { order: Order }) {
         {order.payments.length > 0 && (
           <Link href={`/staff/print/receipt/${order.ref}`} target="_blank" className={buttonClasses("ghost", "md")}>
             <Printer size={16} aria-hidden />
-            Print receipt
+            Statement
           </Link>
         )}
       </div>
+      {open_ && gcashOnly && (
+        <p className="text-xs text-slate">Online order: the customer pays the balance by GCash on the tracking page, and an admin confirms it.</p>
+      )}
       <RecordPaymentModal
         open={open}
         orderRef={order.ref}
         balance={balance}
         onClose={() => setOpen(false)}
-        onSave={async (amount, method, reference, note) => {
-          const saved = await staff.recordPayment(order.ref, amount, method, reference, note);
+        cashAllowed={!gcashOnly}
+        onSave={async (amount, method, reference, note, receipt) => {
+          let receiptPath: string | null = null;
+          if (receipt) {
+            const uploaded = await uploadStaffReceipt(receipt);
+            if (!uploaded.ok) {
+              toast({ kind: "error", message: uploaded.error });
+              return false;
+            }
+            receiptPath = uploaded.path;
+          }
+          const saved = await staff.recordPayment(order.ref, amount, method, reference, note, receiptPath, receipt?.name ?? null);
           if (saved) toast({ message: `${formatPeso(amount)} recorded. Balance ${formatPeso(Math.max(0, Math.round((balance - amount) * 100) / 100))}.` });
           return saved;
         }}
       />
     </section>
   );
+}
+
+// Uploads a GCash screenshot for a payment staff record (straight to the private bucket)
+async function uploadStaffReceipt(file: File): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+  try {
+    const ticket = await prepareStaffReceipt(file.name, file.size);
+    if (!ticket.ok) return ticket;
+    const { error } = await supabase.storage.from(ORDER_FILES_BUCKET).uploadToSignedUrl(ticket.path, ticket.token, file, { contentType: contentTypeFor(file.name) });
+    if (error) return { ok: false, error: "The screenshot couldn't be uploaded. Check your connection and try again." };
+    return { ok: true, path: ticket.path };
+  } catch {
+    return { ok: false, error: "We couldn't reach the server. Check your connection and try again." };
+  }
 }
 
 function MaterialsCard({ needs }: { needs: MaterialNeed[] }) {
@@ -652,7 +694,10 @@ function OnlinePayment({ order }: { order: Order }) {
       {info.status === "rejected" && <p className="text-xs text-slate">The customer can send it again on the tracking page, or pay at the counter.</p>}
       {info.hasReceipt && <ReceiptButton orderRef={order.ref} />}
       {info.method === "gcash" && !info.hasReceipt && info.status !== "unpaid" && <p className="text-xs text-slate">No receipt uploaded.</p>}
-      {pending && (
+      {pending && !staff.isAdmin && (
+        <p className="rounded-lg bg-pending-tint px-3 py-2 text-xs">Waiting for an admin to check this GCash payment in the shop&apos;s GCash app.</p>
+      )}
+      {pending && staff.isAdmin && (
         <>
           <p className="rounded-lg bg-pending-tint px-3 py-2 text-xs">
             Open the shop&apos;s GCash app and find reference <b>{info.reference}</b> for {formatPeso(info.amount ?? 0)}. A receipt or a number alone

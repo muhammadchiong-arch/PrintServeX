@@ -26,7 +26,10 @@ const COLUMNS_015 =
 const COLUMNS_016 =
   ", design_status, design_note, design_reviewed_label, design_reviewed_at, downpayment_type, downpayment_value, " +
   "order_payments(id, amount, method, reference, note, source, received_at, recorded_label, receipt_path)";
-export const ORDER_SELECT = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN + COLUMNS_016;
+// The balance left after each payment, for its receipt (supabase/017_walkin_payments_receipts.sql)
+const COLUMNS_017 = COLUMNS_016.replace("receipt_path)", "receipt_path, balance_after)");
+export const ORDER_SELECT = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN + COLUMNS_017;
+const ORDER_SELECT_BEFORE_017 = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN + COLUMNS_016;
 const ORDER_SELECT_BEFORE_016 = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN + COLUMNS_015;
 const ORDER_SELECT_BEFORE_015 = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN;
 const ORDER_SELECT_BEFORE_014 = ORDER_COLUMNS + ORDER_CHILDREN;
@@ -34,12 +37,15 @@ const ORDER_SELECT_BEFORE_014 = ORDER_COLUMNS + ORDER_CHILDREN;
 // "Not set up yet" errors: 42703 = unknown column, PGRST200 = unknown table link (e.g. order_payments)
 const missing = (code?: string) => code === "42703" || code === "PGRST200";
 
-// Runs an orders query with the newest columns, or without them if 016 / 015 / 014 haven't been run yet,
+// Runs an orders query with the newest columns, or without them if 017 / 016 / 015 / 014 haven't been run yet,
 // so the site keeps working while the database is being updated.
 export async function selectOrders<T extends { error: { code?: string; message: string } | null }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
   const result = await run(ORDER_SELECT);
   if (!missing(result.error?.code)) return result;
-  console.error("Downpayment not loaded (run supabase/016_gcash_downpayment.sql?)", result.error?.message);
+  console.error("Receipt balances not loaded (run supabase/017_walkin_payments_receipts.sql?)", result.error?.message);
+  const before017 = await run(ORDER_SELECT_BEFORE_017);
+  if (!missing(before017.error?.code)) return before017;
+  console.error("Downpayment not loaded (run supabase/016_gcash_downpayment.sql?)", before017.error?.message);
   const before016 = await run(ORDER_SELECT_BEFORE_016);
   if (!missing(before016.error?.code)) return before016;
   console.error("Design/payment history not loaded (run supabase/015_partial_payments_design_review.sql?)", before016.error?.message);
@@ -110,6 +116,7 @@ export type OrderRow = {
     received_at: string;
     recorded_label: string;
     receipt_path?: string | null; // never sent to the browser: only whether there is one
+    balance_after?: number | null; // missing before 017
   }[];
   // Missing (undefined) before 016 is run
   downpayment_type?: "percent" | "fixed" | null;
@@ -179,6 +186,7 @@ export function rowToOrder(row: OrderRow): Order {
         at: p.received_at,
         by: p.recorded_label,
         hasReceipt: Boolean(p.receipt_path),
+        balanceAfter: p.balance_after === null || p.balance_after === undefined ? undefined : Number(p.balance_after),
       }));
   }
   if (row.downpayment_type && row.downpayment_value !== null && row.downpayment_value !== undefined) {

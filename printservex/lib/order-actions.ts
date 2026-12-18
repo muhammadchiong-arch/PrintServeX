@@ -15,7 +15,7 @@ import {
   type PrepareUploadsResult,
 } from "@/lib/order-input";
 import type { Order, OrderItem } from "@/lib/orders";
-import { amountToPayNow, checkGcashRef, checkReceipt, GCASH_OFF, gcashReady, gcashUnavailable } from "@/lib/payments";
+import { amountToPayNow, checkGcashRef, checkReceipt, GCASH_OFF, gcashReady, walkInAmountProblem } from "@/lib/payments";
 import { photoSizeText, priceLine } from "@/lib/price";
 import { getPricingData, toPrices } from "@/lib/pricing-data";
 import { checkLineDetails } from "@/lib/services";
@@ -238,10 +238,10 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
   };
 
   // ---------- Payment (Step 4) ----------
-  // Only the method, the reference, the receipt and "pay in full" come from the browser. The amount is
-  // worked out HERE from the server's total and the shop's downpayment rule; the database sets the status
-  // and checks the rules again (supabase/016_gcash_downpayment.sql).
-  // Business rule: online customers pay by GCash only. Staff can take cash for a walk-in.
+  // Online: only the method, the reference, the receipt and "pay in full" come from the browser; the amount
+  // is worked out HERE from the server's total and the shop's downpayment rule. Walk-in: staff also send the
+  // amount received. The database checks every rule again (supabase/016, 017) and sets the status.
+  // Business rule: online customers pay by GCash only. Walk-ins pay cash or GCash, full or a downpayment.
   const settings = await getPaymentSettings();
   if (!input.payment) return { ok: false, error: "Go back to Payment and check how you'll pay." };
   const method = input.payment.method;
@@ -252,20 +252,25 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
     if (method !== "gcash") return { ok: false, error: "Online orders are paid by GCash. Go back to Payment." };
     if (!gcashReady(settings)) return { ok: false, error: GCASH_OFF };
     amount = amountToPayNow(settings, { quoteCount: quotes, total }, input.payment.payFull);
-  } else if (method === "gcash") {
-    const unavailable = gcashUnavailable(settings, quotes, total);
-    if (unavailable) return { ok: false, error: unavailable };
-    amount = total;
+  } else if (quotes === 0 && total > 0) {
+    // Walk-in: staff record what they received now (full payment or at least the required downpayment)
+    amount = input.payment.payFull ? total : input.payment.amount;
+    const problem = amount === null ? "Enter the amount received." : walkInAmountProblem(amount, settings, total);
+    if (problem) return { ok: false, error: problem };
   }
   const paysNow = amount !== null;
-  if (paysNow) {
+  const needsGcashDetails = paysNow && method === "gcash";
+  if (paysNow && method === "cash" && (input.payment.reference || receiptPath !== null)) {
+    return { ok: false, error: "A GCash reference is only for GCash payments." };
+  }
+  // The money was taken for the total shown. If prices changed meanwhile, nothing is saved.
+  if (paysNow && (input.expectedTotal === null || Math.abs(input.expectedTotal - total) > 0.004)) {
+    return { ok: false, error: `Prices changed while you were ordering. The total is now ${formatPeso(total)}. Go back to Payment to check it before you pay.` };
+  }
+  if (needsGcashDetails || (paysNow && !staff)) {
     reference = input.payment.reference ?? "";
     const refProblem = checkGcashRef(reference);
     if (refProblem) return { ok: false, error: refProblem };
-    // The customer paid the amount they saw. If prices changed meanwhile, nothing is saved.
-    if (input.expectedTotal === null || Math.abs(input.expectedTotal - total) > 0.004) {
-      return { ok: false, error: `Prices changed while you were ordering. The total is now ${formatPeso(total)}. Go back to Payment to check it before you pay.` };
-    }
     if (receiptPath !== null) {
       const name = input.payment.receiptName ?? "";
       const bytes = storedSizes.get(receiptPath) ?? 0;
@@ -295,8 +300,8 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
     p_actor_label: staff?.name ?? "Online order",
     p_checkout_id: input.checkoutId,
     p_payment_method: method,
-    p_gcash_reference: paysNow ? reference : null,
-    p_receipt_path: paysNow ? receiptPath : null,
+    p_gcash_reference: needsGcashDetails ? reference : null,
+    p_receipt_path: needsGcashDetails ? receiptPath : null,
     p_payment_amount: amount,
   });
   if (error || typeof ref !== "string") {
@@ -320,10 +325,11 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
     history: [staff ? { status: "pending", at: now, by: staff.name, note: "Walk-in" } : { status: "pending", at: now, by: "Online order" }],
     paymentInfo: {
       method,
-      status: paysNow ? "pending_verification" : "unpaid",
+      // Walk-in money is received now; an online GCash payment waits for an admin to check it
+      status: !paysNow ? "unpaid" : staff ? (amount !== null && amount >= total ? "paid" : "partial") : "pending_verification",
       amount,
       reference: reference ?? undefined,
-      hasReceipt: paysNow && receiptPath !== null,
+      hasReceipt: needsGcashDetails && receiptPath !== null,
     },
   };
   return { ok: true, order };

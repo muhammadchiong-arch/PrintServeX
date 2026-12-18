@@ -8,7 +8,7 @@ import type { Checkout } from "@/lib/customer-orders";
 import { checkFile, isImage, readPageCount } from "@/lib/files";
 import { formatPeso } from "@/lib/format";
 import { EMPTY_DETAILS, validateDetails, type CustomerDetails, type DetailsErrors } from "@/lib/order-details";
-import { amountToPayNow, CUSTOMER_PAYMENT, EMPTY_PAYMENT, paymentProblem, type PaymentChoice, type PaymentSettings } from "@/lib/payments";
+import { amountToPayNow, CUSTOMER_PAYMENT, EMPTY_PAYMENT, paymentProblem, WALK_IN_PAYMENT, walkInAmount, type PaymentChoice, type PaymentSettings } from "@/lib/payments";
 import { priceOrder, type Prices, type PrintOptions } from "@/lib/price";
 import { defaultDetails, multiFile, type LineDetails, type Service } from "@/lib/services";
 import { UPLOAD_RULES } from "@/lib/shop";
@@ -57,7 +57,7 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
   const [lines, setLines] = useState<OrderLine[]>([]);
   const [fileErrors, setFileErrors] = useState<Record<string, string[]>>({});
   const [triedFiles, setTriedFiles] = useState(false); // show what's missing after "Continue to payment"
-  const [payment, setPayment] = useState<PaymentChoice>(variant === "staff" ? EMPTY_PAYMENT : CUSTOMER_PAYMENT); // customers: GCash only
+  const [payment, setPayment] = useState<PaymentChoice>(variant === "staff" ? WALK_IN_PAYMENT : CUSTOMER_PAYMENT); // customers: GCash only
   const [triedPayment, setTriedPayment] = useState(false);
   // The total the customer agreed to pay by GCash (set by "Continue to review"). If the order
   // changes afterwards, they must look at the Payment step again before submitting.
@@ -216,21 +216,21 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
 
   // ---------- Payment (step 4) ----------
   const payProblem = paymentProblem(payment, paymentSettings, { quoteCount: totals.quoteCount, total: totals.total }, isStaff);
-  const totalChanged = payment.method === "gcash" && agreedTotal !== null && agreedTotal !== totals.total;
+  const totalChanged = (isStaff || payment.method === "gcash") && agreedTotal !== null && agreedTotal !== totals.total;
   const paymentHint = payProblem ?? (totalChanged ? `Your total changed to ${formatPeso(totals.total)}. Check the amount you pay.` : undefined);
 
   const changePayment = (patch: Partial<PaymentChoice>) =>
     setPayment((p) => {
       const next = { ...p, ...patch };
       // Cash needs no GCash details: forget them so they are never sent by mistake
-      return next.method === "cash" ? { ...EMPTY_PAYMENT, method: "cash" } : next;
+      return next.method === "cash" ? { ...EMPTY_PAYMENT, method: "cash", payFull: next.payFull, amountText: next.amountText } : next;
     });
 
   // Business rule: a step can only be shown once the steps before it are complete
   // (e.g. after a page refresh the browser forgets the form, so we go back to step 1)
   const requested = Number(searchParams.get("step") ?? 0);
   const detailsDone = Object.keys(validateDetails(details, rulesOpt)).length === 0;
-  const paymentDone = !payProblem && (payment.method !== "gcash" || agreedTotal === totals.total);
+  const paymentDone = !payProblem && agreedTotal === totals.total;
   const step =
     !detailsDone || requested < 1 ? 0 : requested < 2 || serviceHint ? 1 : requested < 3 || filesHint ? 2 : requested < 4 || !paymentDone ? 3 : 4;
 
@@ -263,7 +263,8 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
   const submit = async () => {
     setSubmitting(true); // stops a double tap from sending the order twice
     // A price confirmed by staff: nothing is paid now, so no GCash details are sent
-    const paysLater = !isStaff && amountToPayNow(paymentSettings, { quoteCount: totals.quoteCount, total: totals.total }, payment.payFull) === null;
+    const orderTotals = { quoteCount: totals.quoteCount, total: totals.total };
+    const paysLater = isStaff ? walkInAmount(payment, orderTotals) === null : amountToPayNow(paymentSettings, orderTotals, payment.payFull) === null;
     const sent = paysLater ? { ...payment, reference: "", receipt: null } : payment;
     const error = await onSubmit({ details, lines, catalog, checkout: { id: checkoutId, payment: sent, expectedTotal: totals.total } });
     if (error) {
@@ -339,7 +340,12 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
       )}
       {step === 4 && (
         <ReviewStep details={details} chosen={chosen} lines={lines} totals={totals} catalog={catalog} prices={prices} payment={payment}
-          payNow={payment.method !== "gcash" ? null : isStaff ? totals.total : amountToPayNow(paymentSettings, { quoteCount: totals.quoteCount, total: totals.total }, payment.payFull)}
+          payNow={
+            isStaff
+              ? walkInAmount(payment, { quoteCount: totals.quoteCount, total: totals.total })
+              : amountToPayNow(paymentSettings, { quoteCount: totals.quoteCount, total: totals.total }, payment.payFull)
+          }
+          walkIn={isStaff}
           onEdit={goTo}
         />
       )}

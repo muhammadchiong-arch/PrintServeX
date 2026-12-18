@@ -39,6 +39,7 @@ export type PlaceOrderPayment = {
   method: PaymentMethod;
   reference: string | null; // GCash only, already cleaned (normalizeGcashRef)
   payFull: boolean; // pay the whole total now instead of the required downpayment (the server works out both)
+  amount: number | null; // walk-in downpayment received now (staff only; online amounts are worked out by the server)
   receiptPath: string | null;
   receiptName: string | null;
 };
@@ -197,6 +198,7 @@ export function parsePlaceOrderInput(raw: unknown): PlaceOrderInput | null {
     if (hasReceipt && (!str(p.receiptPath, 400) || !str(p.receiptName, 255))) return null;
     if (p.reference !== null && p.reference !== undefined && !str(p.reference, 60)) return null;
     if (p.payFull !== undefined && typeof p.payFull !== "boolean") return null;
+    if (p.amount !== undefined && p.amount !== null && !num(p.amount, 0.01, 10_000_000)) return null;
     const reference = typeof p.reference === "string" ? normalizeGcashRef(p.reference) : "";
     // A reference or a receipt only belongs to GCash
     if (p.method === "cash" && (reference !== "" || hasReceipt)) return null;
@@ -204,6 +206,7 @@ export function parsePlaceOrderInput(raw: unknown): PlaceOrderInput | null {
       method: p.method,
       reference: reference || null,
       payFull: p.payFull === true,
+      amount: typeof p.amount === "number" ? Math.round(p.amount * 100) / 100 : null,
       receiptPath: hasReceipt ? (p.receiptPath as string) : null,
       receiptName: hasReceipt ? (p.receiptName as string) : null,
     };

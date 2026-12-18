@@ -143,7 +143,9 @@ export function OrderStatusView({ order, settings, code }: { order: Order; setti
               <span>Balance</span>
               <span className="tabular">{formatPeso(balanceDue(order))}</span>
             </div>
-            {balanceDue(order) > 0 && <p className="text-xs text-slate">Pay the balance by GCash below, or at pickup.</p>}
+            {balanceDue(order) > 0 && (
+              <p className="text-xs text-slate">{order.source === "online" ? "Pay the balance by GCash below." : "Pay the balance at the counter (cash or GCash)."}</p>
+            )}
           </div>
         )}
 
