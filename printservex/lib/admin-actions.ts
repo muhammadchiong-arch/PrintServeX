@@ -145,12 +145,18 @@ export async function savePaymentSettings(s: PaymentSettingsInput): Promise<Acti
   if (!me) return SIGNED_OUT;
   if (me.role !== "Admin") return NOT_ADMIN;
   const bools = [s?.gcashEnabled, s?.receiptRequired];
-  if (!s || bools.some((b) => typeof b !== "boolean") || typeof s.accountName !== "string" || typeof s.instructions !== "string") return FAILED;
+  if (!s || bools.some((b) => typeof b !== "boolean") || typeof s.accountName !== "string" || typeof s.instructions !== "string") {
+    return { ok: false, error: "The form didn't send all the payment settings. Refresh the page and try again." };
+  }
   const dp = s.downpayment;
-  if (!dp || (dp.type !== "percent" && dp.type !== "fixed") || typeof dp.value !== "number" || !Number.isFinite(dp.value)) return FAILED;
+  if (!dp || (dp.type !== "percent" && dp.type !== "fixed")) return { ok: false, error: "Choose Percentage or Fixed amount for the downpayment." };
+  if (typeof dp.value !== "number" || !Number.isFinite(dp.value)) return { ok: false, error: "Enter the downpayment as a number, e.g. 50." };
   if (dp.value <= 0) return { ok: false, error: "Enter a downpayment more than 0." };
   if (dp.type === "percent" && dp.value > 100) return { ok: false, error: "The downpayment can't be more than 100%." };
-  if (s.qrPath !== null && (typeof s.qrPath !== "string" || !QR_PATH.test(s.qrPath))) return FAILED;
+  // A QR saved by an older version can have another file name: ask for a new upload instead of failing silently
+  if (s.qrPath !== null && (typeof s.qrPath !== "string" || !QR_PATH.test(s.qrPath))) {
+    return { ok: false, error: "The saved GCash QR code is in an old format. Click Replace QR code, upload it again, then Save changes." };
+  }
 
   const { data: current } = await supabaseAdmin.from("shop_settings").select("gcash_qr_path").eq("id", 1).maybeSingle();
   const oldPath: string | null = current?.gcash_qr_path ?? null;
