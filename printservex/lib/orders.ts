@@ -64,6 +64,7 @@ export type PaymentRecord = {
   at: string;
   by: string; // staff name
   hasReceipt?: boolean; // a GCash screenshot is kept with this payment (staff open it with a short-lived link)
+  balanceAfter?: number; // the balance left right after this payment, for its receipt (supabase/017)
 };
 
 // Business rule: large-format and design orders with the customer's own file are checked by staff
@@ -159,6 +160,9 @@ export function requiredDownpaymentOf(o: Order): number | null {
   if (quoteCount(o) > 0 && !o.final) return null;
   return requiredDownpayment(amountDue(o), o.downpayment);
 }
+// Online orders placed under the GCash-only rules (supabase/016): every payment is GCash, confirmed by an admin
+export const isGcashOnly = (o: Order) => o.source === "online" && o.downpayment !== undefined;
+
 // How much of the required downpayment is still missing (0 = enough confirmed to start printing)
 export function downpaymentMissing(o: Order): number {
   const required = requiredDownpaymentOf(o);

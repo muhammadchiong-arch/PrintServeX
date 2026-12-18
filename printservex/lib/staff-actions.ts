@@ -5,10 +5,14 @@
 // (RLS + the staff_* database functions in supabase/006_staff_work.sql check them again).
 // Account changes need the service role (Supabase Auth admin), so they check for an admin here.
 
+import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { FAILED, fromDb, NOT_ADMIN, SIGNED_OUT, staffRpc as rpc, type ActionResult, type Fail } from "@/lib/action-results";
 import type { PaymentMethod } from "@/lib/orders";
+import { matchesExtension } from "@/lib/file-signature";
+import { checkReceipt } from "@/lib/payments";
 import { isLaminationSize } from "@/lib/price";
+import { firstBytes, RECEIPT_PREFIX, safeName } from "@/lib/storage-check";
 import type { InventoryLink, Role } from "@/lib/staff-types";
 import { getCurrentStaff } from "@/lib/staff-session";
 import { SUPABASE_KEY, SUPABASE_URL } from "@/lib/supabase";
@@ -32,9 +36,10 @@ export async function cancelOrder(ref: string, reason: string): Promise<ActionRe
   return rpc("staff_cancel_order", { p_ref: ref, p_reason: reason.slice(0, 300) });
 }
 
-export async function completeOrder(ref: string, method: PaymentMethod): Promise<ActionResult> {
-  if (!isRef(ref) || (method !== "cash" && method !== "gcash")) return FAILED;
-  return rpc("staff_complete_order", { p_ref: ref, p_method: method });
+// reference: the GCash reference number when the balance is paid by GCash at pickup (supabase/017)
+export async function completeOrder(ref: string, method: PaymentMethod, reference = ""): Promise<ActionResult> {
+  if (!isRef(ref) || (method !== "cash" && method !== "gcash") || typeof reference !== "string") return FAILED;
+  return rpc("staff_complete_order", { p_ref: ref, p_method: method, p_reference: method === "gcash" ? reference.slice(0, 60) : null });
 }
 
 export async function setFinalPrice(ref: string, amount: number, note: string): Promise<ActionResult> {
@@ -44,11 +49,57 @@ export async function setFinalPrice(ref: string, amount: number, note: string): 
 
 // Downpayment or any later payment (supabase/015). The database checks the balance, the
 // reference number and the order's state again, and keeps every payment as its own row.
-export async function recordPayment(ref: string, amount: number, method: PaymentMethod, reference: string, note: string): Promise<ActionResult> {
+// Step 1 of attaching a GCash screenshot to a payment staff record: a one-time upload link
+// (the picture goes straight to the private bucket, in its own "pay-…" folder)
+export async function prepareStaffReceipt(name: string, size: number): Promise<{ ok: true; path: string; token: string } | Fail> {
+  if (!(await getCurrentStaff())) return SIGNED_OUT;
+  if (typeof name !== "string" || !Number.isInteger(size)) return FAILED;
+  const problem = checkReceipt({ name, size });
+  if (problem) return { ok: false, error: problem };
+  const { data, error } = await supabaseAdmin.storage.from(ORDER_FILES_BUCKET).createSignedUploadUrl(`pay-${randomUUID()}/${RECEIPT_PREFIX}${safeName(name)}`);
+  if (error || !data) {
+    console.error("prepareStaffReceipt:", error?.message);
+    return { ok: false, error: "The screenshot couldn't be uploaded. Try again." };
+  }
+  return { ok: true, path: data.path, token: data.token };
+}
+
+const PAY_RECEIPT = /^pay-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/receipt-[A-Za-z0-9._-]+$/;
+
+// Downpayment or any later payment at the counter (cash, or GCash with its reference and, if there is one,
+// the screenshot uploaded with prepareStaffReceipt). The database checks every rule again (supabase/017).
+export async function recordPayment(
+  ref: string,
+  amount: number,
+  method: PaymentMethod,
+  reference: string,
+  note: string,
+  receiptPath: string | null = null,
+  receiptName: string | null = null,
+): Promise<ActionResult> {
   if (!isRef(ref) || !Number.isFinite(amount) || amount <= 0 || (method !== "cash" && method !== "gcash") || typeof reference !== "string" || typeof note !== "string") {
     return FAILED;
   }
-  return rpc("staff_record_payment", { p_ref: ref, p_amount: amount, p_method: method, p_reference: reference.slice(0, 60), p_note: note.slice(0, 300) });
+  if (receiptPath !== null) {
+    if (method !== "gcash" || typeof receiptPath !== "string" || !PAY_RECEIPT.test(receiptPath) || typeof receiptName !== "string") return FAILED;
+    if (!(await getCurrentStaff())) return SIGNED_OUT;
+    const [folder, file] = receiptPath.split("/");
+    const { data: stored } = await supabaseAdmin.storage.from(ORDER_FILES_BUCKET).list(folder, { limit: 5 });
+    const bytes = stored?.find((o) => o.name === file)?.metadata?.size ?? 0;
+    if (!bytes) return { ok: false, error: "The screenshot didn't finish uploading. Try again." };
+    const problem = checkReceipt({ name: receiptName, size: bytes });
+    if (problem) return { ok: false, error: problem };
+    const first = await firstBytes(receiptPath);
+    if (!first || !matchesExtension(receiptName, first)) return { ok: false, error: `${receiptName} isn't a real picture. Upload a JPG or PNG screenshot.` };
+  }
+  return rpc("staff_record_payment", {
+    p_ref: ref,
+    p_amount: amount,
+    p_method: method,
+    p_reference: reference.slice(0, 60),
+    p_note: note.slice(0, 300),
+    p_receipt_path: receiptPath,
+  });
 }
 
 // Large-format / design file: Approve (printing can start) or Request revision (note for the customer)

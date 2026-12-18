@@ -96,6 +96,11 @@ The values are in Supabase and Vercel. They are never written in this repository
    (starts at 100% = the whole total). Online orders can't start printing until the downpayment is confirmed.
    Customers can send more GCash payments (or send again after a rejection) on the tracking page. Run it **before**
    deploying the matching code. Then check Settings → Payment: GCash on, QR uploaded, downpayment set.
+17. `supabase/017_walkin_payments_receipts.sql` – walk-ins pay **cash or GCash**, **full or at least the required
+   downpayment**, recorded when the order is made; more payments later on the order page (GCash with its reference
+   and an optional screenshot). Every payment gets its own receipt (PR-000123) with the previous and remaining
+   balance. Only an **admin** confirms or rejects online GCash payments; online orders take GCash only and can't be
+   completed with a balance left. Run it right before deploying the matching code.
 
 After that, sign in as the owner and add the other staff on the Users page.
 
@@ -223,6 +228,11 @@ Vercel → Settings → Environment Variables; without it the cleanup never runs
   `lib/track-payment.ts` → `customer_submit_payment`, which only the server can call, after the same reference +
   last-4-digits check as tracking). One GCash payment waits for checking at a time; each confirmed one becomes a row
   in `order_payments` with its screenshot. A trigger blocks Start processing until the downpayment is confirmed.
+- **Walk-in payments and receipts (017):** the walk-in Payment step records the money received now
+  (`create_order` adds the first `order_payments` row). Later payments: Record payment (`staff_record_payment`).
+  Pickup: Complete collects the balance (`staff_complete_order`, GCash needs its reference). Each payment keeps
+  `balance_after`, so `/staff/print/receipt/[ref]?payment=<id>` prints that payment's receipt as it was then;
+  without `?payment` the page is the order's statement. Online GCash waiting for a check never gets a receipt.
 - **Design check (015):** large-format and design lines with a file start as "Checking design". Staff approve or
   ask for a revision (the customer sees the note on the tracking page); the database blocks Start processing until
   approved.

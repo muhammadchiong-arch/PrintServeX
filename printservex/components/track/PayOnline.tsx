@@ -20,6 +20,7 @@ const sectionTitle = "text-xs font-semibold uppercase tracking-[0.06em] text-sla
 // Can the customer send a GCash payment for this order right now?
 export function canPayOnline(order: Order, settings: PaymentSettings): boolean {
   if (!gcashReady(settings) || !order.payments) return false; // payment history needs 015
+  if (order.source !== "online") return false; // walk-ins pay at the counter; staff record each payment
   if (order.status === "completed" || order.status === "cancelled") return false;
   if (order.paymentInfo?.status === "pending_verification") return false;
   if (quoteCount(order) > 0 && !order.final) return false; // the price isn't known yet

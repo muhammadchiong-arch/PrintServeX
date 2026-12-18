@@ -22,7 +22,7 @@ const faq = (shop: Shop): FaqItem[] => [
   },
   {
     q: "Is the price final?",
-    a: "It's an estimate. You pay a downpayment by GCash when you order; staff check your files, confirm the final price, and you pay the rest by GCash before or at pickup.",
+    a: "It's an estimate. You pay a downpayment by GCash when you order; staff check your files, confirm the final price, and you pay the rest by GCash on the tracking page.",
   },
 ];
 

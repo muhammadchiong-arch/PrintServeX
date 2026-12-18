@@ -14,7 +14,8 @@ type ReviewStepProps = {
   catalog: Catalog;
   prices: Prices;
   payment: PaymentChoice;
-  payNow: number | null; // GCash paid with this order (null = cash at the counter, or paid after staff set the price)
+  payNow: number | null; // paid with this order (null = paid after staff set the final price)
+  walkIn: boolean; // staff record the money as received now (cash or GCash); online GCash waits for a check
   onEdit: (step: number) => void;
 };
 
@@ -30,7 +31,7 @@ function CardTitle({ title, onEdit }: { title: string; onEdit: () => void }) {
 }
 
 // Step 5: everything the customer entered, grouped by service, before they submit
-export function ReviewStep({ details, chosen, lines, totals, catalog, prices, payment, payNow, onEdit }: ReviewStepProps) {
+export function ReviewStep({ details, chosen, lines, totals, catalog, prices, payment, payNow, walkIn, onEdit }: ReviewStepProps) {
   const sizeIds = catalog.sizes.map((s) => s.id);
   const note = quoteNote(totals.quoteCount);
 
@@ -78,17 +79,17 @@ export function ReviewStep({ details, chosen, lines, totals, catalog, prices, pa
         </button>
       </Card>
 
-      {payment.method && (
+      {(payment.method || payNow === null) && (
         <Card padding="sm" className="flex flex-col gap-2 text-sm lg:p-6">
           <CardTitle title="Payment" onEdit={() => onEdit(3)} />
           <div className="flex justify-between gap-3">
             <span className="text-slate">Payment method</span>
-            <span className="font-semibold">{METHOD_LABELS[payment.method]}</span>
+            <span className="font-semibold">{payment.method ? METHOD_LABELS[payment.method] : "—"}</span>
           </div>
           {payNow !== null ? (
             <>
               <div className="flex justify-between gap-3">
-                <span className="text-slate">Paid now by GCash</span>
+                <span className="text-slate">{walkIn ? `Received now (${payment.method === "cash" ? "cash" : "GCash"})` : "Paid now by GCash"}</span>
                 <span className="tabular font-semibold">{formatPeso(payNow)}</span>
               </div>
               <div className="flex justify-between gap-3">
@@ -97,12 +98,16 @@ export function ReviewStep({ details, chosen, lines, totals, catalog, prices, pa
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-slate">Payment status</span>
-                <span className="text-right font-medium">{PAYMENT_STATUS_LABELS.pending_verification}</span>
+                <span className="text-right font-medium">
+                  {walkIn ? PAYMENT_STATUS_LABELS[payNow >= totals.total ? "paid" : "partial"] : PAYMENT_STATUS_LABELS.pending_verification}
+                </span>
               </div>
-              <div className="flex justify-between gap-3">
-                <span className="text-slate">GCash reference</span>
-                <span className="tabular font-medium">{normalizeGcashRef(payment.reference)}</span>
-              </div>
+              {payment.method === "gcash" && (
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate">GCash reference</span>
+                  <span className="tabular font-medium">{normalizeGcashRef(payment.reference)}</span>
+                </div>
+              )}
               {payment.receipt && (
                 <div className="flex justify-between gap-3">
                   <span className="text-slate">Screenshot</span>
@@ -126,10 +131,12 @@ export function ReviewStep({ details, chosen, lines, totals, catalog, prices, pa
         </div>
         {note && <p className="text-xs font-medium text-slate">{note}: staff confirm those prices after checking your order.</p>}
         <p className="text-xs text-slate">
-          {payNow !== null
-            ? "Staff check your order and your GCash payment. It counts only after they confirm it."
-            : payment.method === "cash"
-              ? "The customer pays cash at the counter."
+          {walkIn
+            ? payNow !== null
+              ? "Creating the order records this payment and makes a receipt. Record more payments on the order page."
+              : "Set the final price on the order page, then record the downpayment."
+            : payNow !== null
+              ? "Staff check your order and your GCash payment. It counts only after they confirm it."
               : "Staff confirm the final price first. Then pay the downpayment by GCash on the tracking page."}
         </p>
       </Card>
