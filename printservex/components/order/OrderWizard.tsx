@@ -8,7 +8,7 @@ import type { Checkout } from "@/lib/customer-orders";
 import { checkFile, isImage, readPageCount } from "@/lib/files";
 import { formatPeso } from "@/lib/format";
 import { EMPTY_DETAILS, validateDetails, type CustomerDetails, type DetailsErrors } from "@/lib/order-details";
-import { amountToPayNow, CUSTOMER_PAYMENT, EMPTY_PAYMENT, paymentProblem, WALK_IN_PAYMENT, walkInAmount, type PaymentChoice, type PaymentSettings } from "@/lib/payments";
+import { chosenAmount, CUSTOMER_PAYMENT, EMPTY_PAYMENT, paymentProblem, WALK_IN_PAYMENT, type PaymentChoice, type PaymentSettings } from "@/lib/payments";
 import { priceOrder, type Prices, type PrintOptions } from "@/lib/price";
 import { defaultDetails, multiFile, type LineDetails, type Service } from "@/lib/services";
 import { UPLOAD_RULES } from "@/lib/shop";
@@ -264,7 +264,7 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
     setSubmitting(true); // stops a double tap from sending the order twice
     // A price confirmed by staff: nothing is paid now, so no GCash details are sent
     const orderTotals = { quoteCount: totals.quoteCount, total: totals.total };
-    const paysLater = isStaff ? walkInAmount(payment, orderTotals) === null : amountToPayNow(paymentSettings, orderTotals, payment.payFull) === null;
+    const paysLater = chosenAmount(paymentSettings, orderTotals, payment) === null;
     const sent = paysLater ? { ...payment, reference: "", receipt: null } : payment;
     const error = await onSubmit({ details, lines, catalog, checkout: { id: checkoutId, payment: sent, expectedTotal: totals.total } });
     if (error) {
@@ -340,11 +340,7 @@ export function OrderWizard({ sizes, types, categories, services, prices, varian
       )}
       {step === 4 && (
         <ReviewStep details={details} chosen={chosen} lines={lines} totals={totals} catalog={catalog} prices={prices} payment={payment}
-          payNow={
-            isStaff
-              ? walkInAmount(payment, { quoteCount: totals.quoteCount, total: totals.total })
-              : amountToPayNow(paymentSettings, { quoteCount: totals.quoteCount, total: totals.total }, payment.payFull)
-          }
+          payNow={chosenAmount(paymentSettings, { quoteCount: totals.quoteCount, total: totals.total }, payment)}
           walkIn={isStaff}
           onEdit={goTo}
         />
