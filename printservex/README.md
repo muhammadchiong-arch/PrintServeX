@@ -86,6 +86,11 @@ The values are in Supabase and Vercel. They are never written in this repository
    duplicates), and a security fix: staff can no longer edit payment columns directly. Until it is run, the order
    form offers Cash on Pickup only. Then, as admin: **Settings → Payment** → upload the shop's GCash QR, enter the
    account name, tick GCash, Save.
+15. `supabase/015_partial_payments_design_review.sql` – downpayments and partial payments: an `order_payments`
+   history (amount, cash or online, reference, who recorded it), payment status **Partially paid**, Record payment
+   on the order page, the balance collected at pickup, and a printable receipt. Also the design check for
+   tarpaulins and other large-format files (Approve / Request revision; printing can't start before approval),
+   and the 1×1 / 2×2 ID photo sizes for the print sheet. Copies past payments into the history. Safe to run again.
 
 After that, sign in as the owner and add the other staff on the Users page.
 
@@ -202,6 +207,15 @@ Vercel → Settings → Environment Variables; without it the cleanup never runs
   the server works out the amount, refuses a GCash order whose total changed, checks the receipt's real type, and the
   database sets the status. GCash is only offered when every item has a price. Receipts are in the private
   `order-files` bucket (staff open them with a 5-minute link); the QR is in the public `shop-public` bucket.
+- **Payments (015):** every peso received is a row in `order_payments`, added only through `staff_record_payment`,
+  `staff_verify_payment` and `staff_complete_order` (staff can't insert rows directly). The database works out
+  Unpaid / Partially paid / Fully paid, refuses more than the balance, and won't let a final price go below what
+  was already paid. Order status and payment status are separate. Receipt: `/staff/print/receipt/[ref]`.
+- **Design check (015):** large-format and design lines with a file start as "Checking design". Staff approve or
+  ask for a revision (the customer sees the note on the tracking page); the database blocks Start processing until
+  approved.
+- **ID photo print sheet:** 1×1 and 2×2 orders keep the customer's name tag and framing (`details.nameTag`,
+  `details.crop`). `/staff/print/id/[ref]/[line]` lays out every copy at real size — print at 100%.
 - **Uploaded files are checked by content:** the server reads each file's first bytes, so a renamed file
   (e.g. `.exe` → `.jpg`) is refused (`lib/file-signature.ts`).
 

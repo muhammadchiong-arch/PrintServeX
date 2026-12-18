@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CircleCheck, CircleX, Clock, Download, Eye, FileQuestion, Lock, PackageCheck, Printer, TriangleAlert, Wallet, X, type LucideIcon } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -13,14 +13,14 @@ import { cn } from "@/lib/cn";
 import { extensionOf, isImage } from "@/lib/files";
 import { formatDate, formatDateTime, formatPeso, formatPhone, formatTime } from "@/lib/format";
 import { materialNeeds, type MaterialNeed } from "@/lib/inventory-needs";
-import { amountDue, canCancel, estimatedTotal, isQuote, itemAddOns, itemPrinting, itemTotal, laminationLabel, laminationLine, NEXT_STATUS, PAYMENT_LABELS, quoteCount, type Order, type OrderItem } from "@/lib/orders";
-import { areaSqFt, BACKGROUND_LABELS } from "@/lib/services";
+import { amountDue, balanceDue, paymentStatusOf, DESIGN_LABELS, paidSoFar, canCancel, estimatedTotal, isQuote, itemAddOns, itemPrinting, itemTotal, laminationLabel, laminationLine, NEXT_STATUS, PAYMENT_LABELS, quoteCount, type Order, type OrderItem } from "@/lib/orders";
+import { areaSqFt, BACKGROUND_LABELS, sizeText } from "@/lib/services";
 import { METHOD_LABELS, PAYMENT_STATUS_LABELS } from "@/lib/payments";
 import { getFileLink, getReceiptLink } from "@/lib/staff-actions";
 import { STATUS_LABELS, type OrderStatus } from "@/lib/status";
 import { BackLink, CardLabel } from "../parts";
 import { useStaff } from "../StaffStore";
-import { CancelModal, PaymentModal, RejectPaymentModal } from "./OrderModals";
+import { CancelModal, DesignRevisionModal, PaymentModal, RecordPaymentModal, RejectPaymentModal } from "./OrderModals";
 
 const card = "flex flex-col rounded-xl bg-surface px-5 py-4 text-sm shadow-card";
 
@@ -62,8 +62,12 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
   const blocked = next === "processing" && short.length > 0;
   // Business rule: a GCash payment waiting to be checked is confirmed or rejected before completing
   const paymentPending = next === "completed" && order.paymentInfo?.status === "pending_verification";
-  // Already paid by GCash (confirmed): nothing more to collect at pickup
+  // Money already received (downpayments, confirmed online payment). Before 015 there is no
+  // payment history, so a confirmed GCash payment is the only money received before pickup.
   const paidOnline = order.paymentInfo?.status === "paid" && order.paymentInfo.amount !== null ? order.paymentInfo.amount : null;
+  const paidBefore = order.payments ? paidSoFar(order) : (paidOnline ?? 0);
+  // Business rule: printing can't start until the customer's large-format / design file is approved
+  const designBlocked = next === "processing" && order.design !== undefined && order.design.status !== "approved";
 
   const advance = async () => {
     if (next === "completed") return setPayOpen(true);
@@ -100,7 +104,7 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
             </Button>
           )}
           {next && next !== "cancelled" && (
-            <Button size="md" disabled={busy || blocked || paymentPending} onClick={advance}>
+            <Button size="md" disabled={busy || blocked || paymentPending || designBlocked} onClick={advance}>
               <PrimaryIcon size={16} aria-hidden />
               {primaryLabel[next as keyof typeof primaryLabel]}
             </Button>
@@ -121,6 +125,16 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
             <span className="font-semibold">Out of stock.</span>{" "}
             {short.map((n) => `${n.label} needs ${n.need} ${n.item?.unit ?? ""}, has ${n.item?.qty ?? 0}`).join("; ")}. This order can&apos;t start
             until it is restocked (Inventory → Stock in), or cancel the order.
+          </span>
+        </p>
+      )}
+
+      {designBlocked && (
+        <p role="alert" className="flex items-start gap-2 rounded-lg bg-pending-tint p-3 text-sm">
+          <TriangleAlert size={20} aria-hidden className="shrink-0" />
+          <span>
+            <span className="font-semibold">{order.design?.status === "revision" ? "Waiting for a corrected design." : "Check the design first."}</span> Approve it
+            in the Design card before printing.
           </span>
         </p>
       )}
@@ -156,7 +170,11 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
 
           {needs.length > 0 && <MaterialsCard needs={needs} />}
 
+          {order.design && <DesignCard order={order} />}
+
           <PriceCard order={order} locked={closed} />
+
+          <PaymentsCard order={order} />
 
           <section className={cn(card, "gap-3")}>
             <CardLabel>Status history</CardLabel>
@@ -188,7 +206,7 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
       <CancelModal
         open={cancelOpen}
         orderRef={order.ref}
-        paidOnline={order.paymentInfo?.status === "paid" ? order.paymentInfo.amount : null}
+        paid={paidBefore}
         onClose={() => setCancelOpen(false)}
         onConfirm={async (reason) => {
           setBusy(true);
@@ -199,19 +217,20 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
       <PaymentModal
         open={payOpen}
         orderRef={order.ref}
-        amountDue={paidOnline ?? amountDue(order)}
-        paidOnline={paidOnline !== null}
+        total={amountDue(order)}
+        paid={paidBefore}
         onClose={() => setPayOpen(false)}
         onConfirm={async (method) => {
           setPayOpen(false);
           setBusy(true);
-          // The server takes the amount from the order itself (final price, or the estimate)
+          // The server works out the balance from the order and its payments
+          const balance = Math.max(0, Math.round((amountDue(order) - paidBefore) * 100) / 100);
           if (await staff.completeOrder(order.ref, method)) {
             toast({
               message:
-                paidOnline !== null
-                  ? `Order completed. Paid online (${formatPeso(paidOnline)}).`
-                  : `Payment of ${formatPeso(amountDue(order))} (${PAYMENT_LABELS[method]}) recorded. Order completed.`,
+                balance === 0
+                  ? `Order completed. Fully paid (${formatPeso(paidBefore)}).`
+                  : `Payment of ${formatPeso(balance)} (${PAYMENT_LABELS[method]}) recorded. Order completed.`,
             });
           }
           setBusy(false);
@@ -222,6 +241,147 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
 }
 
 // What this order takes from inventory when printing starts (Pending orders only)
+// Large-format / design file check (supabase/015). Approve = printing can start.
+function DesignCard({ order }: { order: Order }) {
+  const staff = useStaff();
+  const toast = useToast();
+  const [revisionOpen, setRevisionOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const design = order.design!;
+  const canReview = order.status === "pending";
+  const tone = { pending: "bg-pending-tint text-pending", approved: "bg-completed-tint text-completed", revision: "bg-cancelled-tint text-cancelled" }[design.status];
+  const Icon = design.status === "approved" ? CircleCheck : design.status === "revision" ? CircleX : Clock;
+
+  const approve = async () => {
+    setSaving(true);
+    if (await staff.reviewDesign(order.ref, true, "")) toast({ message: "Design approved. Printing can start." });
+    setSaving(false);
+  };
+
+  return (
+    <section className={cn(card, "gap-2")}>
+      <CardLabel>Design</CardLabel>
+      <span className={cn("inline-flex items-center gap-1.5 self-start rounded-full py-0.5 pl-2 pr-2.5 text-xs font-semibold", tone)}>
+        <Icon size={12} aria-hidden />
+        {DESIGN_LABELS[design.status]}
+      </span>
+      {design.status === "revision" && design.note && <p className="rounded-lg bg-bg px-3 py-2">Asked the customer: {design.note}</p>}
+      {design.reviewedBy && design.reviewedAt && (
+        <p className="text-xs text-slate">
+          {formatDateTime(design.reviewedAt)} · {design.reviewedBy}
+        </p>
+      )}
+      <p className="text-xs text-slate">Open the file on the left. Check the size, resolution and text before printing.</p>
+      {canReview && (
+        <div className="flex flex-wrap gap-2">
+          {design.status !== "approved" && (
+            <Button size="md" disabled={saving} onClick={approve}>
+              <CircleCheck size={16} aria-hidden />
+              Approve design
+            </Button>
+          )}
+          <Button size="md" variant="secondary" disabled={saving} onClick={() => setRevisionOpen(true)}>
+            Request revision
+          </Button>
+        </div>
+      )}
+      <DesignRevisionModal
+        open={revisionOpen}
+        orderRef={order.ref}
+        onClose={() => setRevisionOpen(false)}
+        onSave={async (note) => {
+          const saved = await staff.reviewDesign(order.ref, false, note);
+          if (saved) toast({ message: "Revision requested. The customer sees your note on their tracking page." });
+          return saved;
+        }}
+      />
+    </section>
+  );
+}
+
+// Total, money received, balance and every payment (supabase/015).
+// Business rule: payment status is separate from the order status.
+function PaymentsCard({ order }: { order: Order }) {
+  const staff = useStaff();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  if (!order.payments) return null; // 015 not run yet: the Price card shows the payment as before
+  const total = amountDue(order);
+  const paid = paidSoFar(order);
+  const balance = balanceDue(order);
+  const status = paymentStatusOf(order);
+  // A balance needs a known total, and a waiting online payment must be checked first
+  const priceUnknown = quoteCount(order) > 0 && !order.final;
+  const canRecord = !["completed", "cancelled"].includes(order.status) && balance > 0 && status !== "pending_verification" && !priceUnknown;
+
+  return (
+    <section className={cn(card, "gap-2")}>
+      <div className="flex items-center justify-between">
+        <CardLabel>Payments</CardLabel>
+        <span className="rounded-full bg-bg px-2 py-0.5 text-xs font-semibold">{PAYMENT_STATUS_LABELS[status]}</span>
+      </div>
+      <div className="flex justify-between">
+        <span className="text-slate">Order total</span>
+        <span className="tabular">{formatPeso(total)}</span>
+      </div>
+      <div className="flex justify-between">
+        <span className="text-slate">Paid so far</span>
+        <span className="tabular">{formatPeso(paid)}</span>
+      </div>
+      <div className="flex justify-between border-t border-border pt-2 font-semibold">
+        <span>Balance</span>
+        <span className="tabular">{formatPeso(balance)}</span>
+      </div>
+
+      {order.payments.length > 0 && (
+        <ol className="flex flex-col gap-2 border-t border-border pt-2">
+          {order.payments.map((p) => (
+            <li key={p.id} className="flex justify-between gap-3">
+              <div className="flex flex-col">
+                <span className="font-medium">
+                  {formatPeso(p.amount)} · {PAYMENT_LABELS[p.method]}
+                  {p.reference && <span className="font-normal text-slate"> · ref {p.reference}</span>}
+                </span>
+                <span className="text-xs text-slate">
+                  {formatDateTime(p.at)} · {p.by}
+                  {p.note && ` · ${p.note}`}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {priceUnknown && balance > 0 && order.status !== "cancelled" && <p className="text-xs text-slate">Set the final price first, so the balance is known.</p>}
+      <div className="flex flex-wrap gap-2">
+        {canRecord && (
+          <Button size="md" variant="secondary" onClick={() => setOpen(true)}>
+            <Wallet size={16} aria-hidden />
+            Record payment
+          </Button>
+        )}
+        {order.payments.length > 0 && (
+          <Link href={`/staff/print/receipt/${order.ref}`} target="_blank" className={buttonClasses("ghost", "md")}>
+            <Printer size={16} aria-hidden />
+            Print receipt
+          </Link>
+        )}
+      </div>
+      <RecordPaymentModal
+        open={open}
+        orderRef={order.ref}
+        balance={balance}
+        onClose={() => setOpen(false)}
+        onSave={async (amount, method, reference, note) => {
+          const saved = await staff.recordPayment(order.ref, amount, method, reference, note);
+          if (saved) toast({ message: `${formatPeso(amount)} recorded. Balance ${formatPeso(Math.max(0, Math.round((balance - amount) * 100) / 100))}.` });
+          return saved;
+        }}
+      />
+    </section>
+  );
+}
+
 function MaterialsCard({ needs }: { needs: MaterialNeed[] }) {
   return (
     <section className={cn(card, "gap-2")}>
@@ -416,7 +576,7 @@ function OnlinePayment({ order }: { order: Order }) {
   const [saving, setSaving] = useState(false);
   const info = order.paymentInfo;
   if (!info) return null;
-  const tone = { unpaid: "bg-pending-tint text-pending", pending_verification: "bg-pending-tint text-pending", paid: "bg-completed-tint text-completed", rejected: "bg-cancelled-tint text-cancelled" }[info.status];
+  const tone = { unpaid: "bg-pending-tint text-pending", partial: "bg-processing-tint text-processing", pending_verification: "bg-pending-tint text-pending", paid: "bg-completed-tint text-completed", rejected: "bg-cancelled-tint text-cancelled" }[info.status];
   const Icon = info.status === "paid" ? CircleCheck : info.status === "rejected" ? CircleX : Clock;
   const pending = info.status === "pending_verification" && order.status !== "cancelled";
 
@@ -675,6 +835,7 @@ function ItemCard({ item: i, orderRef, position }: { item: OrderItem; orderRef: 
                 ["Price each", d.photoRate !== undefined ? formatPeso(d.photoRate) : "To be confirmed"],
               ] as [string, string][])
             : []),
+          ...(d.idPhoto ? ([["Name tag", d.nameTag !== undefined ? d.nameTag : "Without"]] as [string, string][]) : []),
           ["Background", d.background ? BACKGROUND_LABELS[d.background] : "—"],
           ["Quantity", String(i.quantity)],
           ...(lam ? [["Lamination", `${lam.size} · ${lam.quantity} × ${formatPeso(lam.unitPrice)} = ${formatPeso(lam.subtotal)}`] as [string, string]] : []),
@@ -683,7 +844,13 @@ function ItemCard({ item: i, orderRef, position }: { item: OrderItem; orderRef: 
       case "design":
         return [["Request", d.mode === "file" ? "Use customer's file" : "Design it for them"], ["Size", d.sizeText || "—"], ["Quantity", String(i.quantity)]];
       case "large_format":
-        return [["Size", d.width !== undefined && d.height !== undefined ? `${d.width} × ${d.height} ${d.unit}` : "—"], ["Area", area !== null ? `${area} sq ft each` : "—"], ["Quantity", String(i.quantity)]];
+        return [
+          ["Size", sizeText(d) ?? "—"],
+          ["Area", area !== null ? `${area} sq ft each${i.quantity > 1 ? ` · ${Math.round(area * i.quantity * 100) / 100} sq ft total` : ""}` : "—"],
+          ["Quantity", String(i.quantity)],
+          // Price per sq ft at order time = line total ÷ (area × quantity)
+          ...(area && i.lineTotal !== null ? ([["Price per sq ft", formatPeso(Math.round((i.lineTotal / (area * i.quantity)) * 100) / 100)]] as [string, string][]) : []),
+        ];
       case "custom":
         return [["Size", d.sizeText || "—"], ["Quantity", String(i.quantity)]];
       case "school_business":
@@ -709,6 +876,13 @@ function ItemCard({ item: i, orderRef, position }: { item: OrderItem; orderRef: 
           </div>
           {i.fileName && <DownloadButton orderRef={orderRef} position={position} fileName={i.fileName} />}
         </div>
+        {/* ID photo: a print-ready sheet at the real size, with the name tag and the customer's framing */}
+        {d.idPhoto && i.fileName && (
+          <Link href={`/staff/print/id/${orderRef}/${position}`} target="_blank" className={buttonClasses("secondary", "md", "self-start")}>
+            <Printer size={16} aria-hidden />
+            Open print sheet ({i.quantity} × {d.idPhoto === "1x1" ? "1×1" : "2×2"})
+          </Link>
+        )}
         <dl className="grid grid-cols-3 gap-x-4 gap-y-3 text-sm">
           {fields.map(([k, v]) => (
             <div key={k} className="flex flex-col gap-0.5">

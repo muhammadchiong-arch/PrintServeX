@@ -141,7 +141,7 @@ export function FilesStep(props: FilesStepProps) {
                     item={{ ...line, file: line.file }}
                     catalog={catalog}
                     addOns={prices.addOns}
-                    price={priceFile(prices, line.options)}
+                    price={priceFile(prices, line.options, line.details.sides)}
                     onChange={(patch) => props.onChangeOptions(line.id, patch)}
                     onDetails={(patch) => props.onChangeDetails(line.id, patch)}
                     onRemove={() => props.onRemoveLine(line.id)}

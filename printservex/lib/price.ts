@@ -74,7 +74,7 @@ export type FilePrice = {
   binding: number;
   lamination: number; // laminationRate × laminationSheets
   laminationRate: number | null; // ₱ per sheet for the chosen size, null = no lamination
-  laminationSheets: number; // sheets laminated = pages × copies
+  laminationSheets: number; // sheets laminated = printed sheets (double-sided: half the pages, rounded up) × copies
   total: number;
 };
 
@@ -84,6 +84,10 @@ export function findRate(rules: PriceRule[], pick: Pick<PrintOptions, "sizeId" |
   return rule ? rule.pricePerPage : null;
 }
 
+// Sheets of paper one document line uses: double-sided puts 2 pages on a sheet
+export const printedSheets = (pages: number, copies: number, sides: "single" | "double" | undefined) =>
+  Math.ceil(pages / (sides === "double" ? 2 : 1)) * copies;
+
 // Rounds to centavos so ₱0.1 + ₱0.2 shows as ₱0.30, not ₱0.30000000000000004
 const centavos = (n: number) => Math.round(n * 100) / 100;
 
@@ -91,12 +95,13 @@ const centavos = (n: number) => Math.round(n * 100) / 100;
  * Price of one file. Business rules:
  * - Printing = pages × copies × price per page.
  * - Binding is per set: each copy is bound separately.
- * - Lamination is per sheet: every printed page (single-sided) is laminated, at the price of
- *   the chosen lamination size (set by the admin). A size must be chosen.
+ * - Lamination is per printed SHEET, at the price of the chosen lamination size (set by the admin).
+ *   Double-sided: 2 pages share one sheet, so 5 pages = 3 sheets. Same count as the stock
+ *   deduction (supabase/013 order_material_needs). A size must be chosen.
  * Returns null if this size + paper + color combination has no price rule,
  * a chosen add-on isn't offered anymore, or lamination has no size.
  */
-export function priceFile({ rules, addOns }: Prices, o: PrintOptions): FilePrice | null {
+export function priceFile({ rules, addOns }: Prices, o: PrintOptions, sides: "single" | "double" = "single"): FilePrice | null {
   const rate = findRate(rules, o);
   if (rate === null) return null;
   if ((o.binding && !addOns.binding) || (o.lamination && !addOns.lamination)) return null;
@@ -105,7 +110,7 @@ export function priceFile({ rules, addOns }: Prices, o: PrintOptions): FilePrice
 
   const printing = centavos(o.pages * o.copies * rate);
   const binding = o.binding && addOns.binding ? centavos(addOns.binding.price * o.copies) : 0;
-  const laminationSheets = lamRate === null ? 0 : o.pages * o.copies;
+  const laminationSheets = lamRate === null ? 0 : printedSheets(o.pages, o.copies, sides);
   const lamination = lamRate === null ? 0 : centavos(lamRate * laminationSheets);
   return { rate, printing, binding, lamination, laminationRate: lamRate, laminationSheets, total: centavos(printing + binding + lamination) };
 }
@@ -134,7 +139,7 @@ export type LinePrice =
 export function priceLine(prices: Prices, line: LineInput, sizeIds: string[]): LinePrice | null {
   if (checkLineDetails(line.service, line.details, line.hasFile, sizeIds)) return null;
   if (line.service.kind === "document") {
-    const file = priceFile(prices, line.options);
+    const file = priceFile(prices, line.options, line.details.sides);
     if (!file) return null;
     const lamination =
       file.laminationRate !== null && line.options.laminationSize

@@ -1,5 +1,5 @@
-import { isLaminationSize, LAMINATION_LABELS } from "@/lib/price";
-import { areaSqFt, BACKGROUND_LABELS, type LineDetails, type ServiceKind } from "@/lib/services";
+import { isLaminationSize, LAMINATION_LABELS, printedSheets } from "@/lib/price";
+import { areaSqFt, BACKGROUND_LABELS, sizeText, type LineDetails, type ServiceKind } from "@/lib/services";
 import type { PaymentStatus } from "@/lib/payments";
 import type { OrderStatus } from "@/lib/status";
 
@@ -48,7 +48,49 @@ export type Order = {
   remarks?: string; // staff only
   payment?: { method: PaymentMethod; amount: number; at: string; by: string }; // recorded when completed
   paymentInfo?: PaymentInfo; // chosen at checkout (Step 4); missing on orders from before it existed
+  payments?: PaymentRecord[]; // every payment received, oldest first (missing before 015 is run)
+  design?: DesignReview; // tarpaulin / design orders with the customer's file (supabase/015)
 };
+
+// One payment received (supabase/015 order_payments). Payments are never edited or deleted.
+export type PaymentRecord = {
+  id: number;
+  amount: number;
+  method: PaymentMethod;
+  reference?: string; // online payment reference number
+  note?: string;
+  source: "counter" | "online" | "before_015"; // before_015 = copied from an order paid before payment history existed
+  at: string;
+  by: string; // staff name
+};
+
+// Business rule: large-format and design orders with the customer's own file are checked by staff
+// before printing. "revision" = the customer must send a corrected file.
+export type DesignStatus = "not_needed" | "pending" | "approved" | "revision";
+export type DesignReview = { status: Exclude<DesignStatus, "not_needed">; note?: string; reviewedBy?: string; reviewedAt?: string };
+
+export const DESIGN_LABELS: Record<DesignReview["status"], string> = {
+  pending: "Design waiting for review",
+  approved: "Design approved",
+  revision: "Revision requested",
+};
+
+// Money received so far, and what is still owed. Business rule: balance = order total − all payments.
+// Orders from before 015 have no history: then the payment recorded at completion counts.
+export function paidSoFar(o: Order): number {
+  if (o.payments) return Math.round(o.payments.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+  return o.payment?.amount ?? 0;
+}
+export const balanceDue = (o: Order) => Math.max(0, Math.round((amountDue(o) - paidSoFar(o)) * 100) / 100);
+
+// Unpaid / Partially paid / Fully paid (and the online-payment states). The database keeps it
+// in orders.payment_status; orders read before 014 work it out from the money received.
+export function paymentStatusOf(o: Order): PaymentStatus {
+  if (o.paymentInfo) return o.paymentInfo.status;
+  const paid = paidSoFar(o);
+  if (o.payment || (paid > 0 && paid >= amountDue(o))) return "paid";
+  return paid > 0 ? "partial" : "unpaid";
+}
 
 // How the customer chose to pay, and what happened to it (supabase/014_payments.sql).
 // amount: what the customer was asked to pay online (GCash only).
@@ -82,12 +124,12 @@ export const isQuote = (i: OrderItem) => i.lineTotal === null;
 export const quoteCount = (o: Order) => o.items.filter(isQuote).length;
 
 // The lamination add-on of a saved line (document or Photo & ID): size, price each, how many and subtotal.
-// Documents: one per printed sheet (pages × copies). Photos: one per piece (quantity).
+// Documents: one per printed sheet (double-sided: 2 pages per sheet). Photos: one per piece (quantity).
 // null = no lamination, or an order placed before lamination had sizes.
 export function laminationLine(i: OrderItem) {
   const d = i.details ?? {};
   if (!i.lamination || !isLaminationSize(d.laminationSize) || typeof d.laminationRate !== "number") return null;
-  const quantity = i.kind === "document" ? (i.pages ?? 0) * (i.copies ?? 0) : i.quantity;
+  const quantity = i.kind === "document" ? printedSheets(i.pages ?? 0, i.copies ?? 0, d.sides) : i.quantity;
   return {
     addOn: "Lamination",
     size: LAMINATION_LABELS[d.laminationSize],
@@ -118,7 +160,7 @@ export function describeItem(i: OrderItem): string {
       break;
     case "large_format": {
       const area = areaSqFt(d);
-      parts = [d.width !== undefined && d.height !== undefined && `${d.width} × ${d.height} ${d.unit}`, area !== null && `${area} sq ft`, `× ${i.quantity}`];
+      parts = [sizeText(d), area !== null && `${area} sq ft`, `× ${i.quantity}`];
       break;
     }
     default:
@@ -126,6 +168,7 @@ export function describeItem(i: OrderItem): string {
         d.sizeName,
         i.kind === "school_business" && (d.color ? "Color" : "B&W"),
         i.kind === "photo" && d.photoSizeName,
+        i.kind === "photo" && d.nameTag !== undefined && `Name tag: ${d.nameTag}`,
         d.background && BACKGROUND_LABELS[d.background],
         i.kind === "photo" && i.lamination && laminationLabel(i),
         i.kind === "design" && (d.mode === "file" ? "Own file" : "Design service"),

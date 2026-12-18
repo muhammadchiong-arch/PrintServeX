@@ -62,6 +62,9 @@ export async function trackOrder(refInput: string, codeInput: string): Promise<T
       remarks: undefined,
       history: order.history.map((h) => ({ ...h, by: "" })), // staff names stay private
       payment: order.payment && { ...order.payment, by: "" },
+      // Payment history: amounts and dates only (no staff names, references masked, no notes)
+      payments: order.payments?.map((p) => ({ ...p, by: "", note: undefined, reference: p.reference && maskRef(p.reference) })),
+      design: order.design && { ...order.design, reviewedBy: undefined },
       // Staff names stay private; only the last 4 characters of the GCash reference are shown
       paymentInfo: order.paymentInfo && {
         ...order.paymentInfo,

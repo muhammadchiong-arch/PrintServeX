@@ -2,7 +2,7 @@
 // Used by tracking (lib/track.ts) and the staff pages (lib/staff-data.ts).
 
 import { formatFileSize } from "@/lib/files";
-import type { Order, PaymentMethod } from "@/lib/orders";
+import type { DesignStatus, Order, PaymentMethod, PaymentRecord } from "@/lib/orders";
 import type { PaymentStatus } from "@/lib/payments";
 import type { LineDetails, ServiceKind } from "@/lib/services";
 import type { OrderStatus } from "@/lib/status";
@@ -18,15 +18,26 @@ const ORDER_CHILDREN =
   "order_items(position, service_name, category_name, kind, quantity, details, file_name, file_size_bytes, size_name, paper_name, color, pages, copies, " +
   "binding, lamination, rate, binding_price, lamination_price, line_total), " +
   "order_status_history(status, note, actor_label, at)";
-export const ORDER_SELECT = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN;
+// Design review and payment history (supabase/015_partial_payments_design_review.sql)
+const COLUMNS_015 =
+  ", design_status, design_note, design_reviewed_label, design_reviewed_at, " +
+  "order_payments(id, amount, method, reference, note, source, received_at, recorded_label)";
+export const ORDER_SELECT = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN + COLUMNS_015;
+const ORDER_SELECT_BEFORE_015 = ORDER_COLUMNS + PAYMENT_COLUMNS + ORDER_CHILDREN;
 const ORDER_SELECT_BEFORE_014 = ORDER_COLUMNS + ORDER_CHILDREN;
 
-// Runs an orders query with the payment columns, or without them if 014 hasn't been run yet
-// (Postgres error 42703 = unknown column), so the site keeps working while it is being updated.
+// "Not set up yet" errors: 42703 = unknown column, PGRST200 = unknown table link (e.g. order_payments)
+const missing = (code?: string) => code === "42703" || code === "PGRST200";
+
+// Runs an orders query with the newest columns, or without them if 015 / 014 haven't been run yet,
+// so the site keeps working while the database is being updated.
 export async function selectOrders<T extends { error: { code?: string; message: string } | null }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
   const result = await run(ORDER_SELECT);
-  if (result.error?.code !== "42703") return result;
-  console.error("Payment columns not loaded (run supabase/014_payments.sql?)", result.error.message);
+  if (!missing(result.error?.code)) return result;
+  console.error("Design/payment history not loaded (run supabase/015_partial_payments_design_review.sql?)", result.error?.message);
+  const before015 = await run(ORDER_SELECT_BEFORE_015);
+  if (!missing(before015.error?.code)) return before015;
+  console.error("Payment columns not loaded (run supabase/014_payments.sql?)", before015.error?.message);
   return run(ORDER_SELECT_BEFORE_014);
 }
 
@@ -76,6 +87,21 @@ export type OrderRow = {
     lamination_price: number;
   }[];
   order_status_history: { status: OrderStatus; note: string | null; actor_label: string; at: string }[];
+  // Missing (undefined) before 015 is run
+  design_status?: DesignStatus;
+  design_note?: string | null;
+  design_reviewed_label?: string | null;
+  design_reviewed_at?: string | null;
+  order_payments?: {
+    id: number;
+    amount: number;
+    method: PaymentMethod;
+    reference: string | null;
+    note: string | null;
+    source: PaymentRecord["source"];
+    received_at: string;
+    recorded_label: string;
+  }[];
 };
 
 // Numeric columns can arrive as text, so always pass them through Number()
@@ -119,6 +145,28 @@ export function rowToOrder(row: OrderRow): Order {
     // Who took the payment = who marked it completed
     const by = order.history.findLast((h) => h.status === "completed")?.by ?? "";
     order.payment = { method: row.payment_method, amount: Number(row.paid_amount ?? 0), at: row.paid_at, by };
+  }
+  if (row.design_status && row.design_status !== "not_needed") {
+    order.design = {
+      status: row.design_status,
+      note: row.design_note ?? undefined,
+      reviewedBy: row.design_reviewed_label ?? undefined,
+      reviewedAt: row.design_reviewed_at ?? undefined,
+    };
+  }
+  if (row.order_payments) {
+    order.payments = [...row.order_payments]
+      .sort((a, b) => a.received_at.localeCompare(b.received_at))
+      .map((p) => ({
+        id: Number(p.id),
+        amount: Number(p.amount),
+        method: p.method,
+        reference: p.reference ?? undefined,
+        note: p.note ?? undefined,
+        source: p.source,
+        at: p.received_at,
+        by: p.recorded_label,
+      }));
   }
   // The method chosen at checkout and what happened to it (orders from before 014 have no method)
   if (row.payment_method && row.payment_status) {

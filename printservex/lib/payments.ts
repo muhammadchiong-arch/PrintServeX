@@ -5,7 +5,7 @@
 
 import type { PaymentMethod } from "@/lib/orders";
 
-export type PaymentStatus = "unpaid" | "pending_verification" | "paid" | "rejected";
+export type PaymentStatus = "unpaid" | "partial" | "pending_verification" | "paid" | "rejected";
 
 // Settings → Payment (admin). qrUrl is the public link of the shop's GCash QR image.
 export type PaymentSettings = {
@@ -37,6 +37,7 @@ export const METHOD_LABELS: Record<PaymentMethod, string> = { cash: "Cash on Pic
 
 export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   unpaid: "Unpaid — payable at pickup",
+  partial: "Partially paid",
   pending_verification: "Pending verification",
   paid: "Paid",
   rejected: "Rejected — pay at pickup",

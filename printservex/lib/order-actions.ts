@@ -202,6 +202,9 @@ export async function placeOrder(raw: unknown): Promise<PlaceOrderResult> {
     } else {
       delete details.photoSize;
     }
+    // ID photo: keep the size with the order line, for the staff print sheet
+    delete details.idPhoto;
+    if (service.defaults.idPhoto) details.idPhoto = service.defaults.idPhoto;
     const quantity = service.kind === "document" ? options.copies : (details.quantity ?? 1);
 
     rows.push({

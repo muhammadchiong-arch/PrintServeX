@@ -5,7 +5,7 @@ import { ArrowLeft, CircleCheck, CircleX, MessageSquareText } from "lucide-react
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { formatPeso } from "@/lib/format";
-import { describeItem, estimatedTotal, isQuote, itemTotal, PAYMENT_LABELS, type Order } from "@/lib/orders";
+import { balanceDue, describeItem, estimatedTotal, isQuote, itemTotal, paidSoFar, PAYMENT_LABELS, type Order } from "@/lib/orders";
 import { METHOD_LABELS, PAYMENT_STATUS_LABELS } from "@/lib/payments";
 import { useShop } from "@/components/ShopProvider";
 import { StatusTimeline } from "./StatusTimeline";
@@ -17,6 +17,9 @@ export function OrderStatusView({ order }: { order: Order }) {
   const shop = useShop();
   const estimate = estimatedTotal(order);
   const finalChanged = order.final && order.final.amount !== estimate;
+  // Downpayments and other partial payments (supabase/015), until the order is completed
+  const paid = paidSoFar(order);
+  const showBalance = !order.payment && !!order.payments && paid > 0 && order.status !== "cancelled";
 
   return (
     <div className="flex flex-col gap-3">
@@ -47,6 +50,19 @@ export function OrderStatusView({ order }: { order: Order }) {
             <b>Reason:</b> {order.cancelReason} Questions? Call {shop.phone}.
           </span>
         </p>
+      )}
+
+      {/* Design check for tarpaulins and other large-format files (supabase/015) */}
+      {order.design?.status === "revision" && order.status === "pending" && (
+        <p className="flex gap-2 rounded-lg bg-pending-tint p-3 text-sm text-pending">
+          <MessageSquareText size={20} aria-hidden className="shrink-0" />
+          <span>
+            <b>Your design needs a change:</b> {order.design.note} Please call {shop.phone} or visit the shop with the updated file. We start printing once it&apos;s approved.
+          </span>
+        </p>
+      )}
+      {order.design?.status === "pending" && order.status === "pending" && (
+        <p className="rounded-lg bg-surface p-3 text-sm text-slate">Staff are checking your design file before printing.</p>
       )}
 
       <Card padding="sm" className="flex flex-col gap-2 text-sm sm:p-6">
@@ -106,6 +122,20 @@ export function OrderStatusView({ order }: { order: Order }) {
                 pickup, or call {shop.phone}.
               </p>
             )}
+          </div>
+        )}
+
+        {showBalance && (
+          <div className="flex flex-col gap-1 border-t border-border pt-2">
+            <div className="flex justify-between">
+              <span className="text-slate">Paid so far</span>
+              <span className="tabular">{formatPeso(paid)}</span>
+            </div>
+            <div className="flex justify-between font-semibold">
+              <span>Balance</span>
+              <span className="tabular">{formatPeso(balanceDue(order))}</span>
+            </div>
+            {balanceDue(order) > 0 && <p className="text-xs text-slate">Pay the balance when you pick up your order.</p>}
           </div>
         )}
 

@@ -28,6 +28,8 @@ type StaffContext = StaffData & {
   completeOrder: (ref: string, method: PaymentMethod) => Promise<boolean>;
   setFinalPrice: (ref: string, amount: number, note: string) => Promise<boolean>;
   verifyPayment: (ref: string, approve: boolean, reason: string) => Promise<boolean>;
+  recordPayment: (ref: string, amount: number, method: PaymentMethod, reference: string, note: string) => Promise<boolean>;
+  reviewDesign: (ref: string, approve: boolean, note: string) => Promise<boolean>;
   setRemarks: (ref: string, remarks: string) => Promise<boolean>;
   moveStock: (itemId: string, type: "in" | "out", qty: number, note: string) => Promise<boolean>;
   addItem: (item: ItemFields & { qty: number }) => Promise<boolean>;
@@ -91,6 +93,8 @@ export function StaffStoreProvider({ me, data, children }: { me: StaffUser; data
       completeOrder: (ref, method) => run(actions.completeOrder(ref, method)),
       setFinalPrice: (ref, amount, note) => run(actions.setFinalPrice(ref, amount, note)),
       verifyPayment: (ref, approve, reason) => run(actions.verifyPayment(ref, approve, reason)),
+      recordPayment: (ref, amount, method, reference, note) => run(actions.recordPayment(ref, amount, method, reference, note)),
+      reviewDesign: (ref, approve, note) => run(actions.reviewDesign(ref, approve, note)),
       setRemarks: (ref, remarks) => run(actions.setRemarks(ref, remarks)),
       moveStock: (itemId, type, qty, note) => run(actions.moveStock(itemId, type, qty, note)),
       addItem: (item) => run(actions.addItem(item)),

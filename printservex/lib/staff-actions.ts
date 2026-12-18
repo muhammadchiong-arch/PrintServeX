@@ -42,6 +42,21 @@ export async function setFinalPrice(ref: string, amount: number, note: string): 
   return rpc("staff_set_final_price", { p_ref: ref, p_amount: amount, p_note: note.slice(0, 200) });
 }
 
+// Downpayment or any later payment (supabase/015). The database checks the balance, the
+// reference number and the order's state again, and keeps every payment as its own row.
+export async function recordPayment(ref: string, amount: number, method: PaymentMethod, reference: string, note: string): Promise<ActionResult> {
+  if (!isRef(ref) || !Number.isFinite(amount) || amount <= 0 || (method !== "cash" && method !== "gcash") || typeof reference !== "string" || typeof note !== "string") {
+    return FAILED;
+  }
+  return rpc("staff_record_payment", { p_ref: ref, p_amount: amount, p_method: method, p_reference: reference.slice(0, 60), p_note: note.slice(0, 300) });
+}
+
+// Large-format / design file: Approve (printing can start) or Request revision (note for the customer)
+export async function reviewDesign(ref: string, approve: boolean, note: string): Promise<ActionResult> {
+  if (!isRef(ref) || typeof approve !== "boolean" || typeof note !== "string") return FAILED;
+  return rpc("staff_review_design", { p_ref: ref, p_approve: approve, p_note: note.slice(0, 500) });
+}
+
 export async function setRemarks(ref: string, remarks: string): Promise<ActionResult> {
   if (!isRef(ref) || typeof remarks !== "string") return FAILED;
   return rpc("staff_set_remarks", { p_ref: ref, p_remarks: remarks });

@@ -1,16 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { CircleAlert, FileText, ImageIcon, Trash2 } from "lucide-react";
+import { CircleAlert, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/Input";
 import { NumberStepper } from "@/components/ui/NumberStepper";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Select } from "@/components/ui/Select";
 import { ToggleChip } from "@/components/ui/ToggleChip";
-import { formatFileSize, isImage } from "@/lib/files";
+import { formatFileSize } from "@/lib/files";
 import { formatPeso } from "@/lib/format";
 import { isLaminationSize, laminationRange, type AddOns, type FilePrice, type PrintOptions } from "@/lib/price";
-import type { LineDetails } from "@/lib/services";
+import { LIMITS, type LineDetails } from "@/lib/services";
+import { Textarea } from "@/components/ui/Textarea";
+import { FileThumb } from "./FileThumb";
 import type { Catalog, OrderLine } from "./types";
 
 type FileCardProps = {
@@ -30,7 +32,6 @@ const MAX_PAGES = 2000;
 // One uploaded document with all its print options
 export function FileCard({ item, price, addOns, catalog, onChange, onDetails, onRemove, showProblem }: FileCardProps) {
   const o = item.options;
-  const Icon = isImage(item.file.name) ? ImageIcon : FileText;
   // The Pages box keeps its own text so the customer can clear it and type a new number
   const [pagesInput, setPagesInput] = useState(String(o.pages));
   const pagesValid = /^\d+$/.test(pagesInput) && Number(pagesInput) >= 1 && Number(pagesInput) <= MAX_PAGES;
@@ -46,10 +47,7 @@ export function FileCard({ item, price, addOns, catalog, onChange, onDetails, on
   return (
     <article aria-label={item.file.name} className="flex flex-col gap-4 rounded-xl bg-surface p-4 shadow-card lg:gap-5 lg:p-6">
       <div className="flex items-center gap-3 lg:gap-4">
-        {/* Striped placeholder until real previews are added */}
-        <span className="flex h-12 w-10 shrink-0 items-center justify-center rounded border border-border bg-[repeating-linear-gradient(135deg,#f1f4f8_0_6px,#e6ebf2_6px_12px)] text-slate lg:h-[60px] lg:w-12">
-          <Icon size={18} aria-hidden />
-        </span>
+        <FileThumb file={item.file} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold lg:text-base">{item.file.name}</p>
           <p className="text-xs text-slate lg:text-sm">
@@ -150,6 +148,24 @@ export function FileCard({ item, price, addOns, catalog, onChange, onDetails, on
         </div>
       )}
       </div>
+
+      {/* Pages and copies are separate: the price is pages × copies × price per page */}
+      {price && (
+        <p className="-mt-2 text-xs text-slate">
+          {o.pages} {o.pages === 1 ? "page" : "pages"} × {o.copies} {o.copies === 1 ? "copy" : "copies"} × {formatPeso(price.rate)} per page ={" "}
+          {formatPeso(price.printing)}
+          {price.binding > 0 && ` · binding ${formatPeso(price.binding)}`}
+          {price.laminationRate !== null && ` · lamination ${price.laminationSheets} ${price.laminationSheets === 1 ? "sheet" : "sheets"} × ${formatPeso(price.laminationRate)} = ${formatPeso(price.lamination)}`}
+        </p>
+      )}
+
+      <Textarea
+        label="Special instructions (optional)"
+        value={item.details.notes ?? ""}
+        maxLength={LIMITS.notes}
+        placeholder="e.g. Print pages 1 to 20 only, staple each copy"
+        onChange={(e) => onDetails({ notes: e.target.value })}
+      />
 
       {/* An add-on the shop stopped offering while this form was open */}
       {((o.binding && !addOns.binding) || (o.lamination && !addOns.lamination)) && (

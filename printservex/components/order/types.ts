@@ -1,7 +1,7 @@
 import { formatPeso } from "@/lib/format";
 import { LAMINATION_LABELS, photoSizeText, type LineInput, type PhotoSize, type PrintOptions } from "@/lib/price";
 import type { PaperSize, PaperType } from "@/lib/pricing-data";
-import { areaSqFt, BACKGROUND_LABELS, type LineDetails, type Service, type ServiceCategory } from "@/lib/services";
+import { areaSqFt, BACKGROUND_LABELS, sizeText, type LineDetails, type Service, type ServiceCategory } from "@/lib/services";
 
 // One line of the order, kept in the browser until it is submitted.
 // Document Printing, Photo and Large-Format: one line per uploaded file.
@@ -42,7 +42,7 @@ export function describeOptions(o: PrintOptions, catalog: Pick<Catalog, "sizes" 
 export function describeLine(line: OrderLine, service: Service, catalog: Pick<Catalog, "sizes" | "types" | "photoSizes">): string {
   const d = line.details;
   const size = catalog.sizes.find((s) => s.id === d.sizeId)?.name;
-  const parts: (string | undefined | false)[] = (() => {
+  const parts: (string | undefined | null | false)[] = (() => {
     switch (service.kind) {
       case "document":
         return [describeOptions(line.options, catalog), d.sides === "double" && "Double-sided"];
@@ -50,13 +50,14 @@ export function describeLine(line: OrderLine, service: Service, catalog: Pick<Ca
         return [size, `× ${d.quantity}`];
       case "photo": {
         const photoSize = catalog.photoSizes.find((p) => p.key === d.photoSize);
-        return [photoSize && photoSizeText(photoSize), d.background && BACKGROUND_LABELS[d.background], d.laminationSize && `Lamination ${LAMINATION_LABELS[d.laminationSize]}`, `× ${d.quantity}`];
+        const tag = service.defaults.idPhoto && (d.nameTag !== undefined ? `With name tag: ${d.nameTag}` : "Without name tag");
+        return [photoSize && photoSizeText(photoSize), tag, d.background && BACKGROUND_LABELS[d.background], d.laminationSize && `Lamination ${LAMINATION_LABELS[d.laminationSize]}`, `× ${d.quantity}`];
       }
       case "design":
         return [d.mode === "design" ? "Design it for me" : "Using my file", d.sizeText, `× ${d.quantity}`];
       case "large_format": {
         const area = areaSqFt(d);
-        return [d.width !== undefined && d.height !== undefined && `${d.width} × ${d.height} ${d.unit}`, area !== null && `${area} sq ft`, `× ${d.quantity}`];
+        return [sizeText(d), area !== null && `${area} sq ft`, `× ${d.quantity}`];
       }
       case "custom":
         return [d.sizeText, `× ${d.quantity}`];

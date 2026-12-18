@@ -13,7 +13,7 @@ import {
   type PriceRule,
   type Prices,
 } from "@/lib/price";
-import { SERVICE_KINDS, type FileRule, type Service, type ServiceCategory, type ServiceKind } from "@/lib/services";
+import { isIdPhotoSize, SERVICE_KINDS, type FileRule, type Service, type ServiceCategory, type ServiceKind } from "@/lib/services";
 
 // ⚠ If your Supabase column names are different, change them here only.
 const COLUMNS = {
@@ -168,7 +168,7 @@ export async function readPricing(client: SupabaseClient, { all = false } = {}):
       const kind = text(v, "kind") as ServiceKind | null;
       const fileRule = text(v, "file_rule") as FileRule | null;
       if (!id || !name || !categoryKey || !kind || !SERVICE_KINDS.includes(kind) || !fileRule) return [];
-      const defaults = v.defaults && typeof v.defaults === "object" ? (v.defaults as { color?: unknown; printSizes?: unknown }) : {};
+      const defaults = v.defaults && typeof v.defaults === "object" ? (v.defaults as { color?: unknown; printSizes?: unknown; idPhoto?: unknown }) : {};
       return [
         {
           id,
@@ -180,7 +180,7 @@ export async function readPricing(client: SupabaseClient, { all = false } = {}):
           unitLabel: text(v, "unit_label") ?? "per piece",
           fileTypes: Array.isArray(v.file_types) ? v.file_types.filter((t): t is string => typeof t === "string") : [],
           fileRule,
-          defaults: { color: defaults.color === true ? true : undefined, printSizes: defaults.printSizes === true ? true : undefined },
+          defaults: { color: defaults.color === true ? true : undefined, printSizes: defaults.printSizes === true ? true : undefined, idPhoto: isIdPhotoSize(defaults.idPhoto) ? defaults.idPhoto : undefined },
           active: active(v),
         },
       ];

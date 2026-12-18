@@ -11,7 +11,9 @@ import { formatFileSize, isImage } from "@/lib/files";
 import { formatPeso } from "@/lib/format";
 import { photoWarnings } from "@/lib/photo-quality";
 import { isLaminationSize, LAMINATION_LABELS, laminationRate, photoSizeText, type AddOns, type LinePrice } from "@/lib/price";
-import { areaSqFt, BACKGROUND_LABELS, fileTypesText, LIMITS, multiFile, type LineDetails, type Service } from "@/lib/services";
+import { areaSqFt, BACKGROUND_LABELS, fileTypesText, LIMITS, multiFile, sizeText, type LineDetails, type Service } from "@/lib/services";
+import { FileThumb } from "./FileThumb";
+import { IdPhotoEditor } from "./IdPhotoEditor";
 import type { Catalog, OrderLine } from "./types";
 
 type ServiceLineCardProps = {
@@ -103,11 +105,7 @@ export function ServiceLineCard({ line, service, catalog, price, addOns, problem
   return (
     <article aria-label={line.file?.name ?? service.name} className="flex flex-col gap-4 rounded-xl bg-surface p-4 shadow-card lg:gap-5 lg:p-6">
       <div className="flex items-center gap-3 lg:gap-4">
-        {line.file && (
-          <span className="flex h-12 w-10 shrink-0 items-center justify-center rounded border border-border bg-[repeating-linear-gradient(135deg,#f1f4f8_0_6px,#e6ebf2_6px_12px)] text-slate lg:h-[60px] lg:w-12">
-            <Icon size={18} aria-hidden />
-          </span>
-        )}
+        {line.file && <FileThumb file={line.file} />}
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold lg:text-base">{fileFirst && line.file ? line.file.name : service.name}</p>
           <p className="text-xs text-slate lg:text-sm">
@@ -197,6 +195,7 @@ export function ServiceLineCard({ line, service, catalog, price, addOns, problem
               onChange={(unit) => onDetails({ unit })}
               options={[
                 { value: "ft", label: "ft" },
+                { value: "in", label: "in" },
                 { value: "cm", label: "cm" },
               ]}
             />
@@ -205,10 +204,21 @@ export function ServiceLineCard({ line, service, catalog, price, addOns, problem
         {quantity(service.kind === "photo" ? `Quantity (${service.unitLabel.replace("per ", "")}s)` : "Quantity")}
       </div>
 
+      {/* Business rule: sq ft = width (ft) × height (ft); price = sq ft × price per sq ft × quantity */}
       {area !== null && (
         <p className="-mt-2 text-xs text-slate">
-          {area} sq ft each{d.quantity && d.quantity > 1 ? ` · ${Math.round(area * d.quantity * 100) / 100} sq ft in total` : ""}
+          {sizeText(d)} = <b className="font-semibold text-navy">{area} sq ft</b> each
+          {service.unitPrice !== null
+            ? ` · ${area} sq ft × ${formatPeso(service.unitPrice)} per sq ft × ${d.quantity ?? 1} = ${formatPeso(Math.round(area * service.unitPrice * (d.quantity ?? 1) * 100) / 100)}`
+            : d.quantity && d.quantity > 1
+              ? ` · ${Math.round(area * d.quantity * 100) / 100} sq ft in total · price confirmed by staff`
+              : " · price confirmed by staff"}
         </p>
+      )}
+
+      {/* 1×1 / 2×2 ID photo: name tag, crop and a preview of the printed picture */}
+      {service.defaults.idPhoto && (
+        <IdPhotoEditor size={service.defaults.idPhoto} file={line.file} details={d} onDetails={onDetails} showProblem={showProblem} />
       )}
 
       <Textarea
